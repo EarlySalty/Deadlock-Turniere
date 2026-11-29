@@ -636,9 +636,8 @@ export default function MatchAdminPanel({
         expanded={Boolean(expanded[match.id])}
         onToggle={() => toggleExpanded(match.id)}
         onCorrect={correctable ? () => openCorrection(match.id) : undefined}
+        notice={renderMessage(match)}
       >
-        {renderMessage(match)}
-
         {correctable && (
           <ManualResultForm
             tournamentId={tournamentId}
@@ -690,7 +689,7 @@ export default function MatchAdminPanel({
         <Card className="p-5">
           <div className="flex items-center gap-2 text-muted">
             <CheckCircle2 size={18} className="text-success" />
-            <span>Gerade ist kein Match offen. Abgeschlossene Ergebnisse kannst du unten korrigieren.</span>
+            <span>{finishedMatches.some(canCorrect) ? 'Gerade ist kein Match offen. Abgeschlossene Ergebnisse kannst du unten korrigieren.' : 'Gerade ist kein Match offen.'}</span>
           </div>
         </Card>
       )}

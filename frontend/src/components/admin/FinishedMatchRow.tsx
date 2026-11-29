@@ -12,6 +12,7 @@ interface FinishedMatchRowProps {
   expanded: boolean
   onToggle: () => void
   onCorrect?: () => void
+  notice?: ReactNode
   children: ReactNode
 }
 
@@ -30,6 +31,7 @@ export default function FinishedMatchRow({
   expanded,
   onToggle,
   onCorrect,
+  notice,
   children,
 }: FinishedMatchRowProps) {
   const winnerName = winnerSide === 1 ? team1Name : winnerSide === 2 ? team2Name : null
@@ -68,6 +70,7 @@ export default function FinishedMatchRow({
           </Button>
         </div>
       </div>
+      {notice && <div className="px-4 pb-3">{notice}</div>}
       {expanded && <div className="space-y-4 border-t border-border p-4">{children}</div>}
     </div>
   )

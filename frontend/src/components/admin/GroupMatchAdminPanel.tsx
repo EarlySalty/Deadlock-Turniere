@@ -295,7 +295,8 @@ export default function GroupMatchAdminPanel({
 
   const matchTitle = (group: Group, match: GroupMatch, siblings: GroupMatch[]) => {
     const number = siblings.findIndex((candidate) => candidate.id === match.id) + 1
-    return league ? `Spiel ${number}` : `${group.name} · Spiel ${number}`
+    const label = league ? `Spiel ${number}` : `${group.name} · Spiel ${number}`
+    return `${label} · Match #${match.id}`
   }
 
   const renderMatch = (group: Group, match: GroupMatch, isCurrentRound: boolean, siblings: GroupMatch[]) => {
@@ -526,20 +527,21 @@ export default function GroupMatchAdminPanel({
         </div>
       )}
 
-      {message && (
-        <div
-          className={`mt-3 flex items-center gap-2 rounded-lg p-3 text-sm ${
-            message.kind === 'error'
-              ? 'border border-red-500/20 bg-red-500/10 text-red-400'
-              : 'border border-green-500/20 bg-green-500/10 text-green-400'
-          }`}
-        >
-          {message.kind === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span>{message.text}</span>
-        </div>
-      )}
     </>
   )
+
+  const notice = message ? (
+    <div
+      className={`flex items-center gap-2 rounded-lg p-3 text-sm ${
+        message.kind === 'error'
+          ? 'border border-red-500/20 bg-red-500/10 text-red-400'
+          : 'border border-green-500/20 bg-green-500/10 text-green-400'
+      }`}
+    >
+      {message.kind === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+      <span>{message.text}</span>
+    </div>
+  ) : null
 
   if (isTerminal) {
     return (
@@ -554,6 +556,7 @@ export default function GroupMatchAdminPanel({
         expanded={Boolean(expanded[match.id])}
         onToggle={() => setExpanded((current) => ({ ...current, [match.id]: !current[match.id] }))}
         onCorrect={league ? () => setExpanded((current) => ({ ...current, [match.id]: true })) : undefined}
+        notice={notice}
       >
         {details}
         {!league && (
@@ -569,6 +572,7 @@ export default function GroupMatchAdminPanel({
     <div key={match.id} className="rounded-xl border border-primary/30 bg-background/60 p-4">
       {header}
       {details}
+      {notice && <div className="mt-3">{notice}</div>}
     </div>
   )
   }
