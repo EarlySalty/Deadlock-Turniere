@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
+import FinishedMatchRow from '@/components/admin/FinishedMatchRow'
 import {
   useCreateGroupLobby,
   useFetchGroupMatchResult,
@@ -58,6 +59,20 @@ function getTeamName(teamId: number, teams: Team[], group: Group): string {
   return teamNameById(teams, teamId)
 }
 
+function isTerminalStatus(status: string): boolean {
+  return ['completed', 'forfeit', 'cancelled'].includes(status)
+}
+
+function openFirst(matches: GroupMatch[]): GroupMatch[] {
+  return [...matches].sort((a, b) => Number(isTerminalStatus(a.status)) - Number(isTerminalStatus(b.status)))
+}
+
+function winnerSideOf(match: GroupMatch): 1 | 2 | null {
+  if (match.winner_id === match.team1_id) return 1
+  if (match.winner_id === match.team2_id) return 2
+  return null
+}
+
 function getStatusLabel(status: string): string {
   switch (status) {
     case 'lobby_created':
@@ -107,6 +122,7 @@ export default function GroupMatchAdminPanel({
   const [messages, setMessages] = useState<Record<number, MatchMessage>>({})
   const [copyFeedback, setCopyFeedback] = useState<Record<number, boolean>>({})
   const [manualCodes, setManualCodes] = useState<Record<number, string>>({})
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({})
 
   const groupsWithMatches = useMemo(
     () => groups.filter((group) => group.matches.length > 0),
@@ -277,14 +293,21 @@ export default function GroupMatchAdminPanel({
     }
   }
 
-  const renderMatch = (group: Group, match: GroupMatch, isCurrentRound: boolean) => {
+  const matchTitle = (group: Group, match: GroupMatch, siblings: GroupMatch[]) => {
+    const number = siblings.findIndex((candidate) => candidate.id === match.id) + 1
+    const label = league ? `Spiel ${number}` : `${group.name} · Spiel ${number}`
+    return `${label} · Match #${match.id}`
+  }
+
+  const renderMatch = (group: Group, match: GroupMatch, isCurrentRound: boolean, siblings: GroupMatch[]) => {
   const team1Name = getTeamName(match.team1_id, teams, group)
   const team2Name = getTeamName(match.team2_id, teams, group)
   const winnerName = match.winner_id
     ? getTeamName(match.winner_id, teams, group)
     : null
   const message = messages[match.id]
-  const isTerminal = ['completed', 'forfeit', 'cancelled'].includes(match.status)
+  const isTerminal = isTerminalStatus(match.status)
+  const title = matchTitle(group, match, siblings)
   const isSubmitting = submittingMatchId === match.id
   const currentAction = activeAction?.matchId === match.id ? activeAction.action : null
   const canCreateLobby = isCurrentRound && !match.steam_party_id && ['pending', 'checkin'].includes(match.status)
@@ -295,13 +318,12 @@ export default function GroupMatchAdminPanel({
     ? match.status !== 'pending' || match.winner_id !== null
     : !['completed', 'forfeit', 'cancelled'].includes(match.status)
 
-  return (
-    <div key={match.id} className="rounded-xl border border-border bg-background/60 p-4">
+  const header = (
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
         <div>
           <div className="flex items-center gap-2 text-sm text-muted">
             <Gavel size={14} className="text-primary" />
-            <span>Match #{match.id}</span>
+            <span>{title}</span>
           </div>
           <h4 className="mt-1 text-base font-semibold text-foreground">
             {team1Name} vs {team2Name}
@@ -311,8 +333,11 @@ export default function GroupMatchAdminPanel({
           Status: <span className="text-foreground">{getStatusLabel(match.status)}</span>
         </div>
       </div>
+  )
 
-      <div className="mt-3 flex flex-wrap gap-3 text-xs text-muted">
+  const details = (
+    <>
+      <div className="mt-3 flex flex-wrap gap-3 text-xs text-muted empty:hidden">
         {match.deadlock_match_id && <span>Deadlock Match-ID: {match.deadlock_match_id}</span>}
         {match.match_duration_s !== null && <span>Dauer: {Math.floor(match.match_duration_s / 60)}m</span>}
         {formatSchedule(match.scheduled_at) && <span>Termin: {formatSchedule(match.scheduled_at)}</span>}
@@ -351,13 +376,13 @@ export default function GroupMatchAdminPanel({
         </div>
       )}
 
-      {winnerName && (
+      {winnerName && !isTerminal && (
         <p className="mt-3 text-sm text-success">
           Gewinner: <span className="font-semibold">{winnerName}</span>
         </p>
       )}
 
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap gap-2 empty:hidden">
         {canCreateLobby && (
           <Button
             variant="primary"
@@ -502,18 +527,52 @@ export default function GroupMatchAdminPanel({
         </div>
       )}
 
-      {message && (
-        <div
-          className={`mt-3 flex items-center gap-2 rounded-lg p-3 text-sm ${
-            message.kind === 'error'
-              ? 'border border-red-500/20 bg-red-500/10 text-red-400'
-              : 'border border-green-500/20 bg-green-500/10 text-green-400'
-          }`}
-        >
-          {message.kind === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span>{message.text}</span>
-        </div>
-      )}
+    </>
+  )
+
+  const notice = message ? (
+    <div
+      className={`flex items-center gap-2 rounded-lg p-3 text-sm ${
+        message.kind === 'error'
+          ? 'border border-red-500/20 bg-red-500/10 text-red-400'
+          : 'border border-green-500/20 bg-green-500/10 text-green-400'
+      }`}
+    >
+      {message.kind === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+      <span>{message.text}</span>
+    </div>
+  ) : null
+
+  if (isTerminal) {
+    return (
+      <FinishedMatchRow
+        key={match.id}
+        title={title}
+        team1Name={team1Name}
+        team2Name={team2Name}
+        winnerSide={winnerSideOf(match)}
+        score={null}
+        statusText={getStatusLabel(match.status)}
+        expanded={Boolean(expanded[match.id])}
+        onToggle={() => setExpanded((current) => ({ ...current, [match.id]: !current[match.id] }))}
+        onCorrect={league ? () => setExpanded((current) => ({ ...current, [match.id]: true })) : undefined}
+        notice={notice}
+      >
+        {details}
+        {!league && (
+          <p className="text-sm text-muted">
+            Gruppenergebnisse lassen sich nach dem Eintragen nicht mehr ändern.
+          </p>
+        )}
+      </FinishedMatchRow>
+    )
+  }
+
+  return (
+    <div key={match.id} className="rounded-xl border border-primary/30 bg-background/60 p-4">
+      {header}
+      {details}
+      {notice && <div className="mt-3">{notice}</div>}
     </div>
   )
   }
@@ -552,13 +611,13 @@ export default function GroupMatchAdminPanel({
                       </span>
                     </summary>
                     <div className="space-y-3 px-3 pb-3">
-                      {round.matches.map((match) =>
-                        renderMatch(group, match, round.round === currentRoundOf(group)),
+                      {openFirst(round.matches).map((match) =>
+                        renderMatch(group, match, round.round === currentRoundOf(group), round.matches),
                       )}
                     </div>
                   </details>
                 ))
-              : group.matches.map((match) => renderMatch(group, match, true))}
+              : openFirst(group.matches).map((match) => renderMatch(group, match, true, group.matches))}
           </div>
         </Card>
       ))}

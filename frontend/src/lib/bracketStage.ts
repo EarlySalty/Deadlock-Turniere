@@ -41,19 +41,44 @@ export function isDoubleElimination(matches: StageMatch[]): boolean {
   return matches.some((m) => m.bracket_type === 'losers' || m.bracket_type === 'grand_final')
 }
 
-export function bracketStageLabel(match: StageMatch, matches: StageMatch[]): string {
-  if (match.bracket_type === 'grand_final') {
-    const firstGrandFinal = Math.min(...roundsOf(matches, 'grand_final'))
-    return match.round > firstGrandFinal ? 'Grand Final Reset' : 'Grand Final'
-  }
-  if (match.bracket_type === 'losers') {
-    const losersRounds = roundsOf(matches, 'losers')
-    const maxRound = Math.max(...losersRounds)
-    if (match.round === maxRound) return 'LB-Finale'
-    return `LB Runde ${match.round - Math.min(...losersRounds) + 1}`
-  }
+type StageKind = 'winners' | 'losers' | 'grand_final'
+
+interface StageName {
+  kind: StageKind
+  name: string
+}
+
+function losersName(match: StageMatch, matches: StageMatch[]): string {
+  const losersRounds = roundsOf(matches, 'losers')
+  if (match.round === Math.max(...losersRounds)) return 'Finale'
+  return `Runde ${match.round - Math.min(...losersRounds) + 1}`
+}
+
+function winnersName(match: StageMatch, matches: StageMatch[]): string {
   const maxRound = Math.max(...roundsOf(matches, 'winners'))
   const hasMiniGroups = matches.some((m) => m.bracket_type === 'winners' && inGroup(m))
-  const label = hasMiniGroups ? miniGroupLabel(match.round, maxRound, matches) : winnersLabel(match.round, maxRound)
-  return isDoubleElimination(matches) ? `WB-${label}` : label
+  return hasMiniGroups ? miniGroupLabel(match.round, maxRound, matches) : winnersLabel(match.round, maxRound)
+}
+
+function stageName(match: StageMatch, matches: StageMatch[]): StageName {
+  if (match.bracket_type === 'grand_final') {
+    const firstGrandFinal = Math.min(...roundsOf(matches, 'grand_final'))
+    return { kind: 'grand_final', name: match.round > firstGrandFinal ? 'Grand Final Reset' : 'Grand Final' }
+  }
+  if (match.bracket_type === 'losers') return { kind: 'losers', name: losersName(match, matches) }
+  return { kind: 'winners', name: winnersName(match, matches) }
+}
+
+export function bracketStageLabel(match: StageMatch, matches: StageMatch[]): string {
+  const stage = stageName(match, matches)
+  if (stage.kind === 'grand_final') return stage.name
+  if (stage.kind === 'losers') return stage.name === 'Finale' ? 'LB-Finale' : `LB ${stage.name}`
+  return isDoubleElimination(matches) ? `WB-${stage.name}` : stage.name
+}
+
+export function bracketStageTitle(match: StageMatch, matches: StageMatch[]): string {
+  const stage = stageName(match, matches)
+  if (stage.kind === 'grand_final') return stage.name
+  if (stage.kind === 'losers') return `Loser Bracket ${stage.name}`
+  return isDoubleElimination(matches) ? `Winner Bracket ${stage.name}` : stage.name
 }
