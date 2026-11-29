@@ -139,7 +139,7 @@ export default function CreateTournamentForm({ template, onCreated }: CreateTour
   }
 
   return (
-    <Card className="sm:p-2">
+    <Card className="sm:p-7">
       <div className="mb-5 flex items-center gap-2">
         <Trophy size={20} className="text-primary" />
         <h2 className="text-lg font-semibold text-foreground">Name, Termine und Format</h2>
