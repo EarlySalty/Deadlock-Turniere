@@ -2109,7 +2109,7 @@ async fn team_tournament_start_keeps_rosters_unless_fill_is_chosen() {
 }
 
 #[tokio::test]
-async fn open_checkin_needs_teams_except_for_solo_only_signups() {
+async fn open_checkin_needs_a_team_or_enough_solos_for_one() {
     let ctx = setup().await;
     let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
     let open = |tournament_id: i64| {
@@ -2126,9 +2126,28 @@ async fn open_checkin_needs_teams_except_for_solo_only_signups() {
             .await
         }
     };
-    let team_cup = seed_tournament(&ctx.pool, "Teamcup ohne Teams", "registration", 6).await;
-    seed_balance_signups(&ctx.pool, team_cup).await;
-    assert_eq!(open(team_cup).await.0, StatusCode::BAD_REQUEST);
+    let empty_cup = seed_tournament(&ctx.pool, "Teamcup ohne Anmeldung", "registration", 6).await;
+    assert_eq!(open(empty_cup).await.0, StatusCode::BAD_REQUEST);
+
+    let short_cup =
+        seed_tournament(&ctx.pool, "Teamcup mit zu wenig Solos", "registration", 6).await;
+    for player in 0..5_i64 {
+        sqlx::query(
+            "INSERT INTO turnier.tournament_signups (tournament_id, discord_id, discord_name, rank_score, signed_up_at) \
+             VALUES ($1, $2, 'Solo', 0, now())",
+        )
+        .bind(short_cup)
+        .bind(910000000000030000 + player)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo signup");
+    }
+    assert_eq!(open(short_cup).await.0, StatusCode::BAD_REQUEST);
+
+    let solo_cup = seed_tournament(&ctx.pool, "Teamcup nur mit Solos", "registration", 6).await;
+    seed_balance_signups(&ctx.pool, solo_cup).await;
+    let (opened, body) = open(solo_cup).await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
 
     let solo_empty = seed_tournament(&ctx.pool, "PUG ohne Anmeldung", "registration", 6).await;
     sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
@@ -2186,6 +2205,19 @@ async fn open_checkin_needs_teams_except_for_solo_only_signups() {
     .expect("signups");
     assert!(signups > 0);
     assert_eq!(teams, signups);
+    let (member_scores, cached_scores): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COALESCE(SUM(tm.rank_score), 0)::bigint FROM turnier.team_members tm \
+                 JOIN turnier.teams t ON t.id = tm.team_id WHERE t.tournament_id = $1), \
+                (SELECT COALESCE(SUM(rc.rank_score), 0)::bigint FROM turnier.rank_cache rc \
+                 JOIN turnier.tournament_signups s ON s.discord_id = rc.discord_id \
+                 WHERE s.tournament_id = $1)",
+    )
+    .bind(duel)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("rank scores");
+    assert!(cached_scores > 0);
+    assert_eq!(member_scores, cached_scores);
 
     let empty_duel = seed_tournament(&ctx.pool, "1v1 ohne Anmeldung", "registration", 1).await;
     sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
@@ -2296,4 +2328,76 @@ async fn registration_end_before_start_is_rejected() {
     .await;
     assert_eq!(created, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("Anmeldestart"), "{body}");
+}
+
+struct DiscordDownResolver;
+
+#[async_trait::async_trait]
+impl turnier_steam::RankResolver for DiscordDownResolver {
+    async fn rank_profile(
+        &self,
+        _discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<turnier_core::RankProfile>> {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn rank_profiles(
+        &self,
+        _discord_ids: &[String],
+    ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
+    {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn cached_rank_profiles(
+        &self,
+        _discord_ids: &[String],
+    ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
+    {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+}
+
+#[tokio::test]
+async fn duel_checkin_opens_while_rank_lookup_is_down() {
+    let ctx = setup().await;
+    let mut state = AppState::build(
+        ctx.pool.clone(),
+        Arc::new(Config {
+            discord_admin_role_ids: "admin-role".to_string(),
+            discord_mod_role_ids: "mod-role".to_string(),
+            backend_allowed_hosts: "localhost".to_string(),
+            ..Config::default()
+        }),
+    )
+    .await
+    .expect("state build");
+    state.rank_resolver = Arc::new(DiscordDownResolver);
+    let app = build_router(state);
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let duel = seed_tournament(&ctx.pool, "1v1 bei Discord-Ausfall", "registration", 1).await;
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+        .bind(duel)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo only");
+    seed_balance_signups(&ctx.pool, duel).await;
+
+    let (opened, body) = send_json(
+        &app,
+        Some(&token),
+        Method::POST,
+        &format!("/api/admin/tournaments/{duel}/open-checkin"),
+        None,
+    )
+    .await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
+    let unassigned: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM turnier.tournament_signups WHERE tournament_id = $1 AND team_id IS NULL",
+    )
+    .bind(duel)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("unassigned");
+    assert_eq!(unassigned, 0);
 }

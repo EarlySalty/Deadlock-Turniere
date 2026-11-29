@@ -208,7 +208,17 @@ pub async fn assign_random_teams(
     tournament_id: i64,
     shuffler: &mut dyn SoloShuffler,
 ) -> TournamentResult<i64> {
-    let profiles = solo_rank_profiles(pool, resolver, tournament_id).await?;
+    let ids = unassigned_signup_discord_ids(pool, tournament_id).await?;
+    let profiles = resolver.rank_profiles(&ids).await?;
+    assign_random_teams_with_profiles(pool, &profiles, tournament_id, shuffler).await
+}
+
+pub async fn assign_random_teams_with_profiles(
+    pool: &sqlx::Pool<Postgres>,
+    profiles: &HashMap<String, turnier_core::RankProfile>,
+    tournament_id: i64,
+    shuffler: &mut dyn SoloShuffler,
+) -> TournamentResult<i64> {
     let mut tx = pool.begin().await?;
     let Some(locked) = super::lock_tournament_row(&mut tx, tournament_id).await? else {
         return Err(TournamentError::Validation("Turnier nicht gefunden".into()));
@@ -221,7 +231,7 @@ pub async fn assign_random_teams(
         ));
     }
     let teams_created =
-        assign_solo_signups_in_tx(&mut tx, tournament_id, team_size, &profiles, shuffler).await?;
+        assign_solo_signups_in_tx(&mut tx, tournament_id, team_size, profiles, shuffler).await?;
     tx.commit().await?;
     Ok(teams_created)
 }
@@ -256,14 +266,17 @@ pub async fn prepare_checkin_in_tx(
     } else {
         (
             r#"SELECT COUNT(*) FROM turnier."teams" WHERE tournament_id = $1"#,
-            "Check-in kann erst geöffnet werden, wenn mindestens ein Team existiert",
+            "Check-in kann erst geöffnet werden, wenn mindestens ein Team existiert oder genug Solo-Anmeldungen für ein Team vorliegen",
         )
     };
     let count: i64 = sqlx::query_scalar(sql)
         .bind(tournament_id)
         .fetch_one(&mut **tx)
         .await?;
-    if count == 0 {
+    let ready = count > 0
+        || (invite_mode.is_none_or(fills_from_solos)
+            && solo_pool_can_form_team(tx, tournament_id, team_size).await?);
+    if !ready {
         return Err(TournamentError::Validation(message.into()));
     }
     if solo_only && team_size == 1 {
@@ -283,6 +296,30 @@ pub async fn prepare_checkin_in_tx(
     Ok(())
 }
 
+const UNBOUND_SOLO_SIGNUPS: &str = "tournament_id = $1 AND team_id IS NULL \
+     AND NOT EXISTS (SELECT 1 FROM turnier.solo_balance_waitlist w \
+                     WHERE w.signup_id = turnier.tournament_signups.id)";
+
+fn fills_from_solos(invite_mode: InviteMode) -> bool {
+    invite_mode != InviteMode::SoloOnly
+}
+
+async fn solo_pool_can_form_team(
+    tx: &mut Transaction<'_, Postgres>,
+    tournament_id: i64,
+    team_size: i64,
+) -> TournamentResult<bool> {
+    let size = i64::try_from(formation_team_size(team_size)?)
+        .map_err(|_| TournamentError::validation("Teamgröße ungültig"))?;
+    let solos: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM turnier.tournament_signups WHERE {UNBOUND_SOLO_SIGNUPS}"
+    ))
+    .bind(tournament_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(solos >= size)
+}
+
 async fn assign_solo_signups_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     tournament_id: i64,
@@ -290,14 +327,11 @@ async fn assign_solo_signups_in_tx(
     profiles: &HashMap<String, turnier_core::RankProfile>,
     shuffler: &mut dyn SoloShuffler,
 ) -> TournamentResult<i64> {
-    let signups: Vec<SoloSignup> = sqlx::query_as::<_, SoloSignup>(
+    let signups: Vec<SoloSignup> = sqlx::query_as::<_, SoloSignup>(&format!(
         "SELECT id, discord_id, discord_name, steam_id, rank, rank_score \
-         FROM turnier.tournament_signups \
-         WHERE tournament_id = $1 AND team_id IS NULL \
-         AND NOT EXISTS (SELECT 1 FROM turnier.solo_balance_waitlist w \
-                         WHERE w.signup_id = turnier.tournament_signups.id) \
-         ORDER BY signed_up_at, id",
-    )
+         FROM turnier.tournament_signups WHERE {UNBOUND_SOLO_SIGNUPS} \
+         ORDER BY signed_up_at, id"
+    ))
     .bind(tournament_id)
     .fetch_all(&mut **tx)
     .await?;
@@ -391,11 +425,10 @@ async fn assign_solo_signups_in_tx(
     Ok(teams_created)
 }
 
-async fn solo_rank_profiles(
+pub async fn unassigned_signup_discord_ids(
     pool: &sqlx::Pool<Postgres>,
-    resolver: &dyn RankResolver,
     tournament_id: i64,
-) -> TournamentResult<HashMap<String, turnier_core::RankProfile>> {
+) -> TournamentResult<Vec<String>> {
     let ids: Vec<(i64,)> = sqlx::query_as(
         "SELECT discord_id FROM turnier.tournament_signups \
          WHERE tournament_id = $1 AND team_id IS NULL",
@@ -403,11 +436,10 @@ async fn solo_rank_profiles(
     .bind(tournament_id)
     .fetch_all(pool)
     .await?;
-    let ids: Vec<String> = ids
+    Ok(ids
         .into_iter()
         .map(|(id,)| discord_id_to_string(id))
-        .collect();
-    Ok(resolver.rank_profiles(&ids).await?)
+        .collect())
 }
 
 /// Liefert den (jüngsten, nicht-leeren) Captain-Discord-Namen für die
@@ -878,7 +910,7 @@ pub async fn finalize_checkin(
         ));
     }
 
-    let can_fill_from_solos = tournament.invite_mode != InviteMode::SoloOnly;
+    let can_fill_from_solos = fills_from_solos(tournament.invite_mode);
     let auto_team_formation = can_fill_from_solos && params.fill_from_solos;
     let keep_rosters = can_fill_from_solos && !params.fill_from_solos;
 

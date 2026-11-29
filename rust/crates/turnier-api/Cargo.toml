@@ -44,6 +44,7 @@ default = []
 testing = ["turnier-db/testing"]
 
 [dev-dependencies]
+async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 toml = "0.8"
 

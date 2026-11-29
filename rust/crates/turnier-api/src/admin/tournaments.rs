@@ -17,9 +17,9 @@ use turnier_core::{
 };
 use turnier_engine::league::DEFAULT_SLOT_MINUTES;
 use turnier_engine::{
-    assign_random_teams, generate_bracket_in_tx, initial_tournament_mode,
-    league_slot_minutes_in_tx, reschedule_league_plan_in_tx, valid_next_statuses,
-    valid_next_statuses_for_mode, NoShuffle, PROVISIONAL_AUTO_MODE,
+    assign_random_teams_with_profiles, generate_bracket_in_tx, initial_tournament_mode,
+    league_slot_minutes_in_tx, reschedule_league_plan_in_tx, unassigned_signup_discord_ids,
+    valid_next_statuses, valid_next_statuses_for_mode, NoShuffle, PROVISIONAL_AUTO_MODE,
 };
 
 use crate::db;
@@ -752,9 +752,11 @@ async fn open_checkin(
             existing.try_get::<Option<InviteMode>, _>("invite_mode")? == Some(InviteMode::SoloOnly);
         let team_size: i64 = existing.try_get("team_size")?;
         if solo_only && team_size == 1 {
-            assign_random_teams(
+            let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
+            let profiles = crate::public::helpers::enrich_for_ids(&state, ids).await?;
+            assign_random_teams_with_profiles(
                 &state.pool,
-                state.rank_resolver.as_ref(),
+                &profiles,
                 tournament_id,
                 &mut NoShuffle,
             )
