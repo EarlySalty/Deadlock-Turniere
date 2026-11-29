@@ -2257,7 +2257,7 @@ async fn finish_waits_for_open_bracket_matches() {
     )
     .await;
     assert_eq!(patched, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.to_string().contains("Offen: 1"), "{body}");
+    assert!(body.to_string().contains("Phasen-Aktionen"), "{body}");
 
     sqlx::query(
         "UPDATE turnier.bracket_matches SET status = 'completed', winner_id = $2 WHERE id = $1",
@@ -2281,6 +2281,12 @@ async fn finish_waits_for_open_bracket_matches() {
     )
     .await;
     assert_eq!(advance, StatusCode::OK, "{body}");
+    let status: String = sqlx::query_scalar("SELECT status FROM turnier.tournaments WHERE id = $1")
+        .bind(tournament_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .expect("status");
+    assert_eq!(status, "completed");
 }
 
 #[tokio::test]
@@ -2328,6 +2334,48 @@ async fn registration_end_before_start_is_rejected() {
     .await;
     assert_eq!(created, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("Anmeldestart"), "{body}");
+}
+
+#[tokio::test]
+async fn generic_update_never_changes_the_phase() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament_id = seed_tournament(&ctx.pool, "Gruppenphase", "group_phase", 1).await;
+    seed_team(&ctx.pool, tournament_id, "Links", CAPTAIN_ID).await;
+    seed_team(&ctx.pool, tournament_id, "Rechts", PLAYER_ID).await;
+    let uri = format!("/api/admin/tournaments/{tournament_id}");
+
+    for status in ["bracket", "completed", "archived", "draft"] {
+        let (patched, body) = send_json(
+            &ctx.app,
+            Some(&token),
+            Method::PUT,
+            &uri,
+            Some(json!({ "status": status })),
+        )
+        .await;
+        assert_eq!(patched, StatusCode::BAD_REQUEST, "{status}: {body}");
+        assert!(body.to_string().contains("Phasen-Aktionen"), "{body}");
+    }
+    let (same, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::PUT,
+        &uri,
+        Some(json!({ "status": "group_phase", "description": "unverändert" })),
+    )
+    .await;
+    assert_eq!(same, StatusCode::OK, "{body}");
+
+    let (status, bracket_matches): (String, i64) = sqlx::query_as(
+        "SELECT status, (SELECT COUNT(*) FROM turnier.bracket_matches WHERE tournament_id = $1) \
+         FROM turnier.tournaments WHERE id = $1",
+    )
+    .bind(tournament_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("state");
+    assert_eq!((status.as_str(), bracket_matches), ("group_phase", 0));
 }
 
 struct DiscordDownResolver;

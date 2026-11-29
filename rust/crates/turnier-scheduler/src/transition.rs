@@ -243,7 +243,7 @@ async fn ensure_league_is_finished(
     Ok(())
 }
 
-pub async fn ensure_bracket_is_finished(
+async fn ensure_bracket_is_finished(
     conn: &mut sqlx::PgConnection,
     tournament_id: i64,
 ) -> SchedulerResult<()> {

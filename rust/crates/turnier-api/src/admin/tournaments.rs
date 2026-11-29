@@ -292,45 +292,11 @@ async fn update_tournament(
     let current_status: TournamentStatus = existing.try_get("status")?;
     let existing_mode: TournamentMode = existing.try_get("tournament_mode")?;
 
-    if let Some(new_status) = body.status {
-        if new_status != current_status {
-            let allowed = next_statuses_for_stored_mode(current_status, existing_mode);
-            if !allowed.contains(&new_status) {
-                let allowed_text = if allowed.is_empty() {
-                    "keine".to_string()
-                } else {
-                    allowed
-                        .iter()
-                        .map(|status| status.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                return Err(WebError::bad_request(format!(
-                    "Ungültiger Status-Übergang: {current_status} -> {new_status}. Erlaubt: {allowed_text}"
-                )));
-            }
-            if current_status == TournamentStatus::Registration
-                && new_status == TournamentStatus::Checkin
-            {
-                return Err(WebError::bad_request(
-                    "Check-in bitte über den dedizierten Endpoint öffnen",
-                ));
-            }
-            turnier_scheduler::ensure_not_leaving_checkin(current_status, new_status)
-                .map_err(scheduler_error)?;
-            if existing_mode == TournamentMode::League && new_status == TournamentStatus::Completed
-            {
-                return Err(WebError::bad_request(
-                    "Bitte über Turnier abschließen beenden, damit die Tabelle gewertet wird",
-                ));
-            }
-            if existing_mode != TournamentMode::League && new_status == TournamentStatus::Completed
-            {
-                turnier_scheduler::ensure_bracket_is_finished(&mut tx, tournament_id)
-                    .await
-                    .map_err(scheduler_error)?;
-            }
-        }
+    if body
+        .status
+        .is_some_and(|new_status| new_status != current_status)
+    {
+        return Err(WebError::bad_request(STATUS_PATCH_ERROR));
     }
 
     // Update-Felder einsammeln (nur gesetzte). Spaltennamen kommen
@@ -353,13 +319,6 @@ async fn update_tournament(
         Patch::Missing => {}
         Patch::Null => push_typed!("description", Value::Null, PatchBind::Text(None)),
         Patch::Value(v) => push_typed!("description", json!(v), PatchBind::Text(Some(v.clone()))),
-    }
-    if let Some(v) = body.status {
-        push_typed!(
-            "status",
-            json!(v.as_str()),
-            PatchBind::Text(Some(v.as_str().to_string()))
-        );
     }
     if let Some(v) = body.team_size {
         push_typed!("team_size", json!(v), PatchBind::I64(Some(v)));
@@ -619,9 +578,7 @@ async fn update_tournament(
         shift_league_plan_to_stored_start(&mut tx, tournament_id).await?;
     }
     turnier_scheduler::ensure_start_gap(&mut tx, tournament_id).await?;
-    if current_status == TournamentStatus::Completed
-        || body.status == Some(TournamentStatus::Completed)
-    {
+    if current_status == TournamentStatus::Completed {
         turnier_engine::recalculate_player_points_in_tx(&mut tx, tournament_id).await?;
     }
 
@@ -636,6 +593,8 @@ async fn update_tournament(
 
     Ok(Json(load_tournament_dto(&state.pool, tournament_id).await?))
 }
+
+const STATUS_PATCH_ERROR: &str = "Die Phase lässt sich hier nicht ändern. Bitte die Phasen-Aktionen der Turnierverwaltung nutzen, damit Check-in, Gruppen, Bracket und Wertung korrekt entstehen.";
 
 const REGISTRATION_WINDOW_ERROR: &str =
     "Der Turnier-Start (Anmeldeschluss) darf nicht vor dem Anmeldestart liegen.";
