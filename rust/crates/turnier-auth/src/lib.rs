@@ -24,5 +24,6 @@ pub use oauth::{DiscordIdentity, OAuthClient};
 pub use roles::{RoleFlags, RoleSets};
 pub use session::{
     cleanup_expired, create_guest_session, create_session, create_session_with_lifetime,
-    delete_session, generate_token, resolve_session, SESSION_LIFETIME_DAYS,
+    delete_session, generate_token, resolve_session, resolve_session_with_lifetime,
+    SESSION_LIFETIME_DAYS,
 };

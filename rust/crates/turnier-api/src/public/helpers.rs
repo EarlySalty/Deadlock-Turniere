@@ -879,6 +879,7 @@ pub fn build_detail_public(
     signups: Vec<TournamentSignupPublic>,
 ) -> TournamentDetailPublic {
     TournamentDetailPublic {
+        qualifiers_per_group: qualifiers_per_group(t.tournament_mode),
         id: t.id,
         name: t.name,
         status: t.status,
@@ -913,6 +914,14 @@ pub fn build_detail_public(
         bracket_matches,
         mini_groups,
         signups,
+    }
+}
+
+pub(crate) fn qualifiers_per_group(mode: turnier_core::TournamentMode) -> usize {
+    if mode == turnier_core::TournamentMode::GroupStage {
+        turnier_engine::engine::groups::QUALIFIERS_PER_GROUP
+    } else {
+        0
     }
 }
 

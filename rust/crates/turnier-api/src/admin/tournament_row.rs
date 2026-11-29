@@ -36,6 +36,8 @@ struct TournamentCountRow {
     player_count: i64,
     signup_count: i64,
     open_signup_count: i64,
+    pending_report_count: i64,
+    next_match_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 const TOURNAMENT_COUNTS_SELECT: &str = r#"SELECT t.id,
@@ -44,7 +46,18 @@ const TOURNAMENT_COUNTS_SELECT: &str = r#"SELECT t.id,
          WHERE tm.tournament_id = t.id) AS player_count,
        (SELECT COUNT(*) FROM turnier."tournament_signups" s WHERE s.tournament_id = t.id) AS signup_count,
        (SELECT COUNT(*) FROM turnier."tournament_signups" s
-         WHERE s.tournament_id = t.id AND s.team_id IS NULL) AS open_signup_count
+         WHERE s.tournament_id = t.id AND s.team_id IS NULL) AS open_signup_count,
+       (SELECT COUNT(*) FROM turnier."match_result_reports" r
+          JOIN turnier."bracket_matches" bm ON bm.id = r.match_id
+         WHERE r.tournament_id = t.id AND r.match_type = 'bracket' AND r.status = 'pending') AS pending_report_count,
+       CASE t.status
+         WHEN 'group_phase' THEN (SELECT MIN(gm.scheduled_at) FROM turnier."group_matches" gm
+            JOIN turnier."groups" g ON g.id = gm.group_id
+            WHERE g.tournament_id = t.id AND gm.status IN ('pending', 'checkin', 'lobby_created'))
+         WHEN 'bracket' THEN (SELECT MIN(bm.scheduled_at) FROM turnier."bracket_matches" bm
+            WHERE bm.tournament_id = t.id AND bm.status IN ('pending', 'checkin', 'lobby_created')
+              AND bm.team1_id IS NOT NULL AND bm.team2_id IS NOT NULL)
+       END AS next_match_at
   FROM turnier."tournaments" t"#;
 
 pub async fn load_admin_tournament_summaries(
@@ -74,6 +87,8 @@ fn summarize(
         player_count: counts.map_or(0, |c| c.player_count),
         signup_count: counts.map_or(0, |c| c.signup_count),
         open_signup_count: counts.map_or(0, |c| c.open_signup_count),
+        pending_report_count: counts.map_or(0, |c| c.pending_report_count),
+        next_match_at: crate::db::opt_ts_to_string(counts.and_then(|c| c.next_match_at)),
         tournament,
     }
 }

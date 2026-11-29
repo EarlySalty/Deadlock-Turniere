@@ -2449,3 +2449,65 @@ async fn duel_checkin_opens_while_rank_lookup_is_down() {
     .expect("unassigned");
     assert_eq!(unassigned, 0);
 }
+
+#[tokio::test]
+async fn discord_session_renews_cookie_but_guest_does_not() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role"]).await;
+    let guest = turnier_auth::create_guest_session(&ctx.pool, -9876, "Guest", 7)
+        .await
+        .unwrap();
+    for (token, renewal) in [(&token, true), (&guest, false)] {
+        let before: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "UPDATE turnier.sessions SET expires_at = now() + interval '2 days' WHERE token = $1 RETURNING expires_at",
+        ).bind(turnier_db::bearer::lookup(token)).fetch_one(&ctx.pool).await.unwrap();
+        for expected_cookie in [renewal, false] {
+            let response = ctx
+                .app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/me")
+                        .header(HOST, "localhost")
+                        .header("cookie", format!("session_token={token}"))
+                        .extension(peer())
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let cookie = response.headers().get("set-cookie");
+            assert_eq!(cookie.is_some(), expected_cookie);
+            if let Some(cookie) = cookie {
+                let cookie = cookie.to_str().unwrap();
+                assert!(cookie.contains("HttpOnly"));
+                assert!(cookie.contains("Max-Age=60479"));
+            }
+        }
+        let after: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT expires_at FROM turnier.sessions WHERE token = $1")
+                .bind(turnier_db::bearer::lookup(token))
+                .fetch_one(&ctx.pool)
+                .await
+                .unwrap();
+        if renewal {
+            assert!(after > before + chrono::Duration::days(4));
+        } else {
+            assert_eq!(before, after);
+        }
+    }
+    sqlx::query(
+        "UPDATE turnier.sessions SET expires_at = now() - interval '1 second' WHERE token = $1",
+    )
+    .bind(turnier_db::bearer::lookup(&token))
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        send_json(&ctx.app, Some(&token), Method::GET, "/api/me", None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}

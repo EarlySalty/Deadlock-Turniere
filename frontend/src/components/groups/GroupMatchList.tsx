@@ -125,6 +125,42 @@ function formatSchedule(value: string | null): string {
   })
 }
 
+export function GroupMatchRows({ group, teams }: { group: Group; teams: TeamPublic[] }) {
+  if (group.matches.length === 0) {
+    return <p className="px-4 pb-4 text-sm text-muted sm:px-5">Noch keine Spiele geplant.</p>
+  }
+
+  return (
+    <ul className="divide-y divide-border/70">
+      {group.matches.map((match) => {
+        const team1 = getTeamName(match.team1_id, teams, group.teams)
+        const team2 = getTeamName(match.team2_id, teams, group.teams)
+        const decided = match.status === 'completed' || match.status === 'forfeit'
+        const winner = match.winner_id === match.team1_id ? team1 : match.winner_id === match.team2_id ? team2 : null
+        return (
+          <li key={match.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3 text-sm sm:px-5">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className={`break-words ${decided && match.winner_id === match.team1_id ? 'font-semibold text-success' : 'text-foreground'}`}>{team1}</span>
+                <span className="text-xs text-muted">gegen</span>
+                <span className={`break-words ${decided && match.winner_id === match.team2_id ? 'font-semibold text-success' : 'text-foreground'}`}>{team2}</span>
+              </div>
+              {decided && winner ? (
+                <p className="text-xs text-success">Sieg: {winner}</p>
+              ) : match.scheduled_at && (
+                <p className="text-xs text-muted tabular-nums">{formatSchedule(match.scheduled_at)}</p>
+              )}
+            </div>
+            <div className="self-start">
+              {match.status === 'cancelled' ? <span className="text-xs text-muted">Abgesagt</span> : statusChip(match)}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export default function GroupMatchList({ groups, teams, league = false }: Props) {
   const groupsWithMatches = groups
     .map((group) => ({ ...group, rounds: league ? leagueRounds(group.matches) : buildRounds(group).map((entry) => ({ ...entry, scheduledAt: null as string | null })) }))

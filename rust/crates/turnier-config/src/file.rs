@@ -456,6 +456,7 @@ impl Config {
                 self.discord_tournament_lobby_channel_id,
                 "discord_tournament_lobby_channel_id",
             ),
+            (self.discord_rules_channel_id, "discord_rules_channel_id"),
             (self.discord_caster_role_id, "discord_caster_role_id"),
             (
                 self.discord_caster_voice_channel_id,

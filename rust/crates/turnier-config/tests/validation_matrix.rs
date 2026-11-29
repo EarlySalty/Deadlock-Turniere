@@ -50,6 +50,7 @@ fn every_required_leaf_rejects_omission_and_every_leaf_rejects_wrong_type() {
         if !matches!(
             label.as_str(),
             "scrim_signup_role_id"
+                | "discord_rules_channel_id"
                 | "scrim_reserve_role_id"
                 | "network.hud_poll_millis"
                 | "network.hud_stall_seconds"
@@ -300,4 +301,26 @@ fn observer_director_rejects_nonfinite_scores_and_inconsistent_budgets() {
         )
         .is_err());
     }
+}
+
+#[test]
+fn rules_channel_defaults_for_existing_config_and_validates_explicit_values() {
+    let mut value: toml::Value = toml::from_str(VALID).unwrap();
+    value
+        .as_table_mut()
+        .unwrap()
+        .remove("discord_rules_channel_id");
+    assert_eq!(
+        parse(&value).unwrap().discord_rules_channel_id,
+        Config::default().discord_rules_channel_id
+    );
+    for invalid in [0, -1] {
+        assert!(set("discord_rules_channel_id", toml::Value::Integer(invalid)).is_err());
+    }
+    assert_eq!(
+        set("discord_rules_channel_id", toml::Value::Integer(123))
+            .unwrap()
+            .discord_rules_channel_id,
+        123
+    );
 }

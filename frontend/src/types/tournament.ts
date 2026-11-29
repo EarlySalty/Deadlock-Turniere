@@ -79,6 +79,8 @@ export interface AdminTournamentSummary extends Tournament {
   player_count: number
   signup_count: number
   open_signup_count: number
+  pending_report_count: number
+  next_match_at: string | null
 }
 
 // --- Admin types (with discord_id) ---
@@ -122,6 +124,7 @@ export interface TournamentSignup {
 export interface TournamentDetail extends Tournament {
   teams: Team[]
   groups: AdminGroup[]
+  qualifiers_per_group: number
   bracket_matches: AdminBracketMatch[]
   mini_groups: BracketMiniGroup[]
   signups: TournamentSignup[]
@@ -177,6 +180,7 @@ export interface TournamentSignupPublic {
 export interface TournamentDetailPublic extends Tournament {
   teams: TeamPublic[]
   groups: Group[]
+  qualifiers_per_group: number
   bracket_matches: BracketMatch[]
   mini_groups: BracketMiniGroup[]
   signups: TournamentSignupPublic[]

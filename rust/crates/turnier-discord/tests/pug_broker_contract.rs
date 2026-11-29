@@ -18,6 +18,7 @@ const MISSING_MEMBER: u64 = 1_300_000_000_000_000_005;
 struct TestDiscord {
     live_queries: Mutex<Vec<(u64, u64)>>,
     moves: Mutex<Vec<(u64, u64, Option<u64>)>>,
+    effects: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -85,7 +86,8 @@ impl DiscordPort for TestDiscord {
         _content: &str,
         _purpose: DmPurpose,
     ) -> Result<(Option<u64>, u64), PortError> {
-        unreachable!("unexpected send_dm")
+        self.effects.lock().unwrap().push(format!("dm:{_user_id}"));
+        Ok((Some(CHANNEL), CHANNEL + 1))
     }
 
     async fn create_text_channel(
@@ -94,11 +96,13 @@ impl DiscordPort for TestDiscord {
         _name: &str,
         _topic: Option<&str>,
     ) -> Result<u64, PortError> {
-        unreachable!("unexpected create_text_channel")
+        self.effects.lock().unwrap().push("create".into());
+        Ok(CHANNEL)
     }
 
     async fn delete_channel(&self, _channel_id: u64) -> Result<(), PortError> {
-        unreachable!("unexpected delete_channel")
+        self.effects.lock().unwrap().push("delete".into());
+        Ok(())
     }
 
     async fn delete_message(
@@ -128,7 +132,8 @@ impl DiscordPort for TestDiscord {
     }
 
     async fn send_rich_message(&self, _message: &RichMessage) -> Result<u64, PortError> {
-        unreachable!("unexpected send_rich_message")
+        self.effects.lock().unwrap().push("rich".into());
+        Ok(CHANNEL + 2)
     }
 
     async fn edit_rich_message(
@@ -291,6 +296,76 @@ async fn pug_caster_and_voice_match_the_real_broker_router() {
         vec![
             (GUILD, MEMBER, Some(CHANNEL)),
             (GUILD, MISSING_MEMBER, Some(CHANNEL))
+        ]
+    );
+    server.abort();
+}
+
+#[cfg(feature = "testing")]
+#[tokio::test]
+async fn tournament_notification_mutations_match_real_broker_contract() {
+    let db = turnier_db::test_pool().await.expect("central test pool");
+    let port = Arc::new(TestDiscord::default());
+    let token = "test-only-broker-token";
+    let state = BrokerState::new(port.clone(), token.into(), |_| None).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let client = BrokerClient::new(&format!("http://{addr}"), token);
+    let error = client
+        .post_internal::<serde_json::Value, _>(
+            "/internal/master/v1/discord/send-message",
+            &json!({"user_id": MEMBER, "content": "Test"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, BrokerError::Http { status: 400, .. }));
+    assert!(error.to_string().contains("idempotency"));
+    let config = Config::default();
+    let notifier = DiscordNotifier::new(client, db.pool().clone(), &config);
+    let users = [MEMBER.to_string()];
+    let result = notifier
+        .notify_users(
+            &users,
+            turnier_discord::NotificationEvent::MatchStart,
+            "Test",
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.sent, users);
+    assert!(result.failed.is_empty());
+    let channel = notifier
+        .create_match_channel(1, "Team A", "Team B")
+        .await
+        .unwrap();
+    assert_eq!(channel, CHANNEL.to_string());
+    notifier
+        .send_match_lobby_info(&channel, "TEST", &users)
+        .await
+        .unwrap();
+    let result = notifier
+        .notify_casters_match_created(1, &channel, &users)
+        .await
+        .unwrap();
+    assert_eq!(result.sent, users);
+    assert!(result.failed.is_empty());
+    notifier.delete_match_channel(&channel).await.unwrap();
+    assert_eq!(
+        *port.effects.lock().unwrap(),
+        vec![
+            format!("dm:{MEMBER}"),
+            "create".into(),
+            "rich".into(),
+            format!("dm:{MEMBER}"),
+            "rich".into(),
+            "delete".into()
         ]
     );
     server.abort();

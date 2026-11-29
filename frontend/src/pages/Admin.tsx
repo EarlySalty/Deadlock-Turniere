@@ -531,7 +531,7 @@ export default function Admin() {
                             nachtragen.
                           </p>
                         </header>
-                        <GroupStandings groups={liveDetail.groups} teams={liveDetail.teams} admin />
+                        <GroupStandings groups={liveDetail.groups} teams={liveDetail.teams} qualifiersPerGroup={liveDetail.qualifiers_per_group} admin />
                         <GroupMatchAdminPanel
                           tournamentId={liveDetail.id}
                           groups={liveDetail.groups}

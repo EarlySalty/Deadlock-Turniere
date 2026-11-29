@@ -19,7 +19,7 @@ import Button from '@/components/ui/Button'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import ConsentModal from '@/components/ConsentModal'
 import { LEAGUE_LABEL, isLeague, plannedTournamentStart } from '@/lib/league'
-import { TOURNAMENT_RULES_URL } from '@/lib/discord'
+import RulesPanel from '@/components/tournament/RulesPanel'
 import GroupStandings from '@/components/groups/GroupStandings'
 import GroupMatchList from '@/components/groups/GroupMatchList'
 import BracketView from '@/components/bracket/BracketView'
@@ -46,7 +46,6 @@ import { ApiError } from '@/api/client'
 import { bracketFormatLabel, effectiveBracketFormat } from '@/lib/bracketFormat'
 import { bracketPlacements } from '@/lib/bracketPlacements'
 import { bracketStageLabel } from '@/lib/bracketStage'
-import ReactMarkdown from 'react-markdown'
 import { playerName } from '@/lib/playerName'
 import { teamLabel, teamNameById } from '@/lib/teamName'
 
@@ -206,9 +205,10 @@ export default function Tournament() {
   const [showConsentModal, setShowConsentModal] = useState(false)
   const [pendingJoinTeam, setPendingJoinTeam] = useState<TeamPublic | null>(null)
 
-  const { data: myStatus } = useMyTournamentStatus(tournamentId, isLoggedIn)
+  const { data: cachedStatus } = useMyTournamentStatus(tournamentId, isLoggedIn)
+  const myStatus = isLoggedIn ? cachedStatus : undefined
   const { data: myInvitations } = useMyInvitations(tournamentId, isLoggedIn && !myStatus?.team_id)
-  const { data: consent } = useConsent()
+  const { data: consent } = useConsent(isLoggedIn)
 
   const createTeamMutation = useCreateTeam()
   const joinTeamMutation = useJoinTeam()
@@ -396,7 +396,7 @@ export default function Tournament() {
       animate={{ opacity: 1 }}
       className="space-y-6 pb-20 sm:space-y-8"
     >
-      {showConsentModal && (
+      {isLoggedIn && showConsentModal && (
         <ConsentModal
           onAccepted={() => {
             setShowConsentModal(false)
@@ -741,8 +741,7 @@ export default function Tournament() {
                        <p className="text-xs uppercase font-bold text-muted tracking-widest">Fairplay</p>
                        <p className="text-xs text-foreground italic">Unsportlichkeit führt zum Ausschluss.</p>
                     </div>
-                    {tournament.rules && (
-                       <div className="pt-4 border-t border-white/5">
+                    <div className="pt-4 border-t border-white/5">
                           <button
                             onClick={() => setActiveTab('kodex')}
                             className="flex items-center gap-2 text-left text-sm font-semibold text-primary hover:text-primary-hover transition-colors"
@@ -750,8 +749,7 @@ export default function Tournament() {
                             <Book size={14} />
                             Vollständiges Regelwerk lesen
                           </button>
-                       </div>
-                    )}
+                    </div>
                   </div>
                 </Card>
               </div>
@@ -766,23 +764,7 @@ export default function Tournament() {
                <h2 className="text-2xl font-bold tracking-widest text-foreground uppercase font-display">Regelwerk</h2>
             </div>
             
-            <Card className="p-8 md:p-12 border-white/5 bg-white/[0.02] relative overflow-hidden">
-               <div className="absolute top-0 right-0 p-8 opacity-[0.03] pointer-events-none">
-                  <Shield size={200} />
-               </div>
-               
-               <div className="relative z-10 prose prose-invert prose-amber max-w-none">
-                  {tournament.rules ? (
-                    <ReactMarkdown>{tournament.rules}</ReactMarkdown>
-                  ) : (
-                    <div className="text-center py-20 opacity-40 italic">
-                       <ScrollText size={48} className="mx-auto mb-4 opacity-20" />
-                       <p className="text-xl">Für dieses Turnier gibt es keine eigenen Regeln.</p>
-                       <p className="text-sm mt-2">Es gelten die <a href={TOURNAMENT_RULES_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline">Turnierregeln auf Discord</a>.</p>
-                    </div>
-                  )}
-               </div>
-            </Card>
+            <RulesPanel tournamentRules={tournament.rules} />
           </div>
         )}
 
@@ -979,10 +961,8 @@ export default function Tournament() {
 
         {activeTab === 'gruppen' && (
           <div className="space-y-12">
-            <GroupStandings groups={tournament.groups} teams={tournament.teams} league={league} />
-            <div className="border-t border-white/5 pt-12">
-               <GroupMatchList groups={tournament.groups} teams={tournament.teams} league={league} />
-            </div>
+            <GroupStandings groups={tournament.groups} teams={tournament.teams} league={league} qualifiersPerGroup={tournament.qualifiers_per_group} showMatches={!league} />
+            {league && <GroupMatchList groups={tournament.groups} teams={tournament.teams} league />}
           </div>
         )}
 

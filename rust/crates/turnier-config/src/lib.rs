@@ -13,6 +13,10 @@ pub use file::*;
 pub use observer::*;
 pub use operational::*;
 
+fn default_discord_rules_channel_id() -> i64 {
+    1565499075682369577
+}
+
 /// Vollständige, aufgelöste Laufzeit-Konfiguration.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +50,8 @@ pub struct Config {
     pub discord_team1_voice_channel_id: i64,
     pub discord_team2_voice_channel_id: i64,
     pub discord_tournament_lobby_channel_id: i64,
+    #[serde(default = "default_discord_rules_channel_id")]
+    pub discord_rules_channel_id: i64,
     pub discord_caster_role_id: i64,
     pub discord_caster_voice_channel_id: i64,
     #[serde(skip)]
@@ -241,6 +247,7 @@ impl Default for Config {
             discord_team1_voice_channel_id: 1462434609563173019,
             discord_team2_voice_channel_id: 1462434639858897017,
             discord_tournament_lobby_channel_id: 1412411665713987635,
+            discord_rules_channel_id: default_discord_rules_channel_id(),
             discord_caster_role_id: 1495154811799077067,
             discord_caster_voice_channel_id: 1495155113772450042,
             discord_bot_token: "".to_string(),

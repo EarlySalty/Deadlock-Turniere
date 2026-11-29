@@ -93,6 +93,9 @@ async fn get_tournament(
     let names = crate::public::helpers::participant_names(&state.pool, tournament_id).await?;
     let guest_ids = guest_participant_ids(&teams, &signups);
     Ok(Json(TournamentDetail {
+        qualifiers_per_group: crate::public::helpers::qualifiers_per_group(
+            tournament.tournament_mode,
+        ),
         tournament,
         teams,
         groups,

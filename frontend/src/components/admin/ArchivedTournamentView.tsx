@@ -162,7 +162,7 @@ export default function ArchivedTournamentView({ tournament, onUseAsTemplate }: 
 
       {active === 'groups' && (
         <div className="space-y-6">
-          <GroupStandings groups={tournament.groups} teams={tournament.teams} league={league} />
+          <GroupStandings groups={tournament.groups} teams={tournament.teams} league={league} qualifiersPerGroup={tournament.qualifiers_per_group} showMatches={!league} />
           {league && (
             <GroupMatchList groups={tournament.groups} teams={tournament.teams} league />
           )}

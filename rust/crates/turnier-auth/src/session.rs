@@ -164,6 +164,24 @@ pub async fn resolve_session(
     token: &str,
     role_sets: &RoleSets,
 ) -> AuthResult<UserSession> {
+    Ok(
+        resolve_session_with_lifetime(pool, token, role_sets, SESSION_LIFETIME_DAYS)
+            .await?
+            .0,
+    )
+}
+
+pub async fn resolve_session_with_lifetime(
+    pool: &Pool,
+    token: &str,
+    role_sets: &RoleSets,
+    lifetime_days: i64,
+) -> AuthResult<(UserSession, Option<i64>)> {
+    if !(1..=30).contains(&lifetime_days) {
+        return Err(AuthError::BadRequest(
+            "Session-Lebensdauer außerhalb der Sicherheitsgrenze",
+        ));
+    }
     let row: Option<SessionRow> = sqlx::query_as(
         "SELECT discord_id, discord_name, discord_avatar, discord_roles, expires_at \
          FROM turnier.sessions WHERE token = $1",
@@ -176,22 +194,63 @@ pub async fn resolve_session(
         return Err(AuthError::Unauthorized("Session ungültig oder abgelaufen"));
     };
 
-    if Utc::now() > row.expires_at {
-        let _ = delete_session(pool, token).await;
+    let now = Utc::now();
+    if now >= row.expires_at {
+        tracing::info!("Session expired during authentication");
+        if let Err(error) =
+            sqlx::query("DELETE FROM turnier.sessions WHERE token = $1 AND expires_at <= $2")
+                .bind(bearer::lookup(token))
+                .bind(now)
+                .execute(pool)
+                .await
+        {
+            tracing::warn!(%error, "Expired session cleanup failed");
+        }
         return Err(AuthError::Unauthorized("Session abgelaufen"));
     }
+
+    let lifetime = Duration::days(lifetime_days);
+    let threshold = now + lifetime / 2;
+    let refreshed = if !is_guest_participant(row.discord_id) && row.expires_at < threshold {
+        let expires_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+            "UPDATE turnier.sessions SET expires_at = $2 WHERE token = $1 AND expires_at > $3 AND expires_at < $4 RETURNING expires_at",
+        )
+        .bind(bearer::lookup(token))
+        .bind(now + lifetime)
+        .bind(now)
+        .bind(threshold)
+        .fetch_optional(pool)
+        .await?;
+        let expires_at = match expires_at {
+            Some(expiry) => expiry,
+            None => sqlx::query_scalar::<_, DateTime<Utc>>(
+                "SELECT expires_at FROM turnier.sessions WHERE token = $1 AND expires_at > $2",
+            )
+            .bind(bearer::lookup(token))
+            .bind(now)
+            .fetch_optional(pool)
+            .await?
+            .ok_or(AuthError::Unauthorized("Session abgelaufen"))?,
+        };
+        Some((expires_at - Utc::now()).num_seconds().max(0))
+    } else {
+        None
+    };
 
     let roles = parse_roles(row.discord_roles.as_deref());
     let flags = role_sets.flags(&roles);
 
-    Ok(UserSession {
-        discord_id: discord_id_to_string(row.discord_id),
-        discord_name: row.discord_name,
-        discord_avatar: row.discord_avatar,
-        roles,
-        is_admin: flags.is_admin,
-        is_mod: flags.is_mod,
-    })
+    Ok((
+        UserSession {
+            discord_id: discord_id_to_string(row.discord_id),
+            discord_name: row.discord_name,
+            discord_avatar: row.discord_avatar,
+            roles,
+            is_admin: flags.is_admin,
+            is_mod: flags.is_mod,
+        },
+        refreshed,
+    ))
 }
 
 /// Parst `expires_at` als RFC3339-UTC.
