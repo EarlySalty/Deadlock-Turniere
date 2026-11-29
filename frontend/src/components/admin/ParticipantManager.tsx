@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react'
 import { playerName } from '@/lib/playerName'
+import { pluralize } from '@/lib/countLabel'
 
 const RECRUITING_OPTIONS: { value: RecruitmentStatus; label: string }[] = [
   { value: 'open', label: 'Offen' },
@@ -353,7 +354,7 @@ export default function ParticipantManager({
               <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-primary">Aufstellung</div>
               <h3 className="ddc-occult-title mt-1 text-lg text-foreground">Teams und Kader</h3>
             </div>
-            <span className="text-sm text-muted">{teams.length} Teams · {teams.reduce((sum, team) => sum + team.members.length, 0)} Spieler</span>
+            <span className="text-sm text-muted">{pluralize(teams.length, 'Team', 'Teams')} · {teams.reduce((sum, team) => sum + team.members.length, 0)} Spieler</span>
           </div>
           {teams.length === 0 && <p className="rounded border border-dashed border-primary/30 p-5 text-sm text-muted">Noch keine Teams angelegt.</p>}
           <div className="grid min-w-0 gap-4 2xl:grid-cols-2">

@@ -72,7 +72,7 @@ export default function HeroLeiste({
           : 'Warte auf die Entscheidung des aktiven Captains.'}
       </p>
 
-      <div className="draft-hero-grid-v2" aria-label="Verfügbare Helden">
+      <div className="draft-hero-grid-v2" role="group" aria-label="Verfügbare Helden">
         {gefiltert.map((held) => {
           const weg = vergeben.has(held.name)
           const klickbar = amZug && !weg

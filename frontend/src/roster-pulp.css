@@ -78,10 +78,6 @@
   background:rgba(232,213,174,.038);
   border-left:2px solid rgba(217,181,118,.35);
 }
-.dl-roster__team button{
-  border-radius:0;
-  font-weight:700;
-}
 .dl-roster__teams >div >h3{
   --font-display: Impact,"Arial Narrow",sans-serif;
   font:800 24px/1.1 var(--font-display);

@@ -63,7 +63,7 @@ export default function GroupStandings({
                       <td className={`border-l-2 px-2 py-3 text-center font-semibold tabular-nums ${qualifies ? 'border-success text-success' : 'border-transparent text-muted'}`}>{index + 1}</td>
                       <td className="min-w-0 px-2 py-3">
                         <TeamRosterTooltip teamName={team.team_name} members={fullTeam?.members ?? []} align="left">
-                          <span className="break-words text-foreground font-medium cursor-help hover:underline">{team.team_name}</span>
+                          <span className="wrap-anywhere text-foreground font-medium cursor-help hover:underline">{team.team_name}</span>
                         </TeamRosterTooltip>
                         {qualifies && (
                           <span className="mt-1 flex items-center gap-1 text-xs text-success">

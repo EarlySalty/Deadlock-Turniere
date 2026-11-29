@@ -404,9 +404,9 @@
 .draft-arena-heading__zug {
   margin-top: 8px;
   text-align: center;
-  font: 900 clamp(25px,3vw,40px)/1 Impact,"Arial Narrow",sans-serif;
+  font: 900 clamp(25px,3vw,40px)/1.15 Impact,"Arial Narrow",sans-serif;
   text-transform: uppercase;
-  letter-spacing: .03em;
+  letter-spacing: 0;
 }
 .draft-countdown {
   margin-top: 8px;
@@ -416,7 +416,6 @@
   font-variant-numeric: tabular-nums;
 }
 .draft-countdown[data-dringend] { color: var(--draft-rot); }
-.draft-arena-layout { align-items: start; }
 .draft-team-column {
   padding: 14px 10px 16px;
   background: rgba(14,22,25,.82);
@@ -428,9 +427,8 @@
 .draft-team-column__name {
   color: var(--slot-farbe, var(--pulp-paper, #e6dcc3));
   border-bottom: 1px solid color-mix(in srgb, var(--slot-farbe, #e6dcc3) 40%, transparent);
-  font: 900 clamp(18px,2vw,28px)/1 Impact,"Arial Narrow",sans-serif;
-  letter-spacing: .04em;
-  text-wrap: balance;
+  font: 900 clamp(18px,2vw,28px)/1.15 Impact,"Arial Narrow",sans-serif;
+  letter-spacing: 0;
   text-transform: uppercase;
   padding: 6px 4px 14px;
 }
@@ -506,7 +504,6 @@
   --tracking-snug: .02em;
   font: 900 clamp(34px,5vw,65px)/1.08 var(--font-display);
   letter-spacing: var(--tracking-snug);
-  max-width: 960px;
 }
 .draft-knopf { border-radius: var(--radius-lg); }
 .draft-waiting-screen button { border-radius: 0; }

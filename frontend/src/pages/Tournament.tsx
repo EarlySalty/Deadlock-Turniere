@@ -884,7 +884,7 @@ export default function Tournament() {
                               <li className="text-xs text-muted">Noch keine Spieler im Team.</li>
                             )}
                             {team.members.map((m, i) => (
-                              <li key={m.id ?? `${team.id}-${i}`} className="flex min-w-0 items-center justify-between gap-3 rounded-md bg-white/5 px-3 py-2">
+                              <li key={m.id ?? `${team.id}-${i}`} className="flex min-w-0 items-center justify-between gap-3 px-3 py-2">
                                 <span className="flex min-w-0 items-center gap-2">
                                   <User size={14} className="shrink-0 text-muted" />
                                   <span className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
