@@ -28,7 +28,7 @@ use turnier_config::Config;
 use turnier_db::Pool;
 
 pub use bridge::{BridgeReader, SteamLink};
-pub use cache::{RankCache, RANK_CACHE_TTL_SECONDS};
+pub use cache::{CachedRank, RankCache, RANK_CACHE_TTL_SECONDS};
 pub use discord::{DiscordMemberClient, ReqwestDiscordClient};
 pub use error::{SteamError, SteamResult};
 pub use rank::{
@@ -55,5 +55,6 @@ pub async fn build_resolver(pool: Pool, config: &Config) -> SteamResult<SteamRan
         bridge,
         discord,
     )
-    .with_main_rank_roles(config.steam.main_rank_role_ids.clone()))
+    .with_main_rank_roles(config.steam.main_rank_role_ids.clone())
+    .with_discord_miss_ttl(config.steam.rank_miss_cache_seconds))
 }
