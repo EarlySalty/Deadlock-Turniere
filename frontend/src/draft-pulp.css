@@ -506,7 +506,7 @@
   letter-spacing: var(--tracking-snug);
 }
 .draft-knopf { border-radius: var(--radius-lg); }
-.draft-waiting-screen button { border-radius: 0; }
+.draft-waiting-screen button:not(.draft-knopf) { border-radius: 0; }
 @media (min-width:1024px) {
   .draft-team-slot { height: 64px; }
 }

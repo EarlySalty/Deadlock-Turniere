@@ -98,7 +98,7 @@ export default function DraftLobbyNeu() {
               <h2>{segment === 'anlegen' ? <>BEREIT FÜR<br /><em>DEN DRAFT?</em></> : <>ZURÜCK IN<br /><em>DEN KAMPF.</em></>}</h2>
               <p>{segment === 'anlegen'
                 ? 'Stelle die Regeln auf, gib beiden Seiten einen Namen und eröffne die Auswahl. Der Raum gehört den Captains.'
-                : 'Mit dem Einladungscode gelangst du direkt an den Draft-Tisch.'}</p>
+                : 'Mit dem Raum-Code gelangst du direkt an den Draft-Tisch.'}</p>
             </div>
 
             <div className="draft-pulp__tabs" role="tablist" aria-label="Raummodus">
@@ -113,7 +113,7 @@ export default function DraftLobbyNeu() {
             {segment === 'beitreten' ? (
               <form className="draft-pulp__form" onSubmit={beitreten}>
                 <label className="pulp-field">
-                  <span className="pulp-overline">DEIN EINLADUNGSCODE</span>
+                  <span className="pulp-overline">DEIN RAUM-CODE</span>
                   <input autoFocus value={beitrittsCode} onChange={(e) => setBeitrittsCode(e.target.value.toUpperCase())}
                     maxLength={8} placeholder="XXXXXXXX" autoCapitalize="characters" spellCheck={false}
                     className="pulp-field__code" />
@@ -121,7 +121,7 @@ export default function DraftLobbyNeu() {
                 <button type="submit" disabled={beitrittsCode.trim().length < 4} className="draft-pulp__submit">
                   Raum betreten <ArrowUpRight aria-hidden="true" size={22}/>
                 </button>
-                <p className="draft-pulp__footnote">Den Einladungscode erhältst du vom Veranstalter.</p>
+                <p className="draft-pulp__footnote">Den Raum-Code schickt dir der andere Captain.</p>
               </form>
             ) : (
               <form className="draft-pulp__form" onSubmit={draftStarten}>
@@ -160,7 +160,7 @@ export default function DraftLobbyNeu() {
                 </button>
                 <p className="draft-pulp__footnote">
                   6 gegen 6 · {pluralize(bans, 'Ban', 'Bans')} pro Team · {timer === 0 ? 'Ohne Timer' : `${timer} Sekunden pro Zug`}<br />
-                  Danach erhalten die Captains einen gemeinsamen Raum-Code.
+                  Danach bekommst du einen Raum-Code, den du dem anderen Captain schickst.
                 </p>
               </form>
             )}

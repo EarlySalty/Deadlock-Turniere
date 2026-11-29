@@ -278,7 +278,7 @@ export default function ParticipantManager({
       <div className="dl-roster grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(300px,0.9fr)_minmax(0,2.1fr)]" data-testid="teilnehmer-arbeitsflaeche">
         <section className="min-w-0 xl:sticky xl:top-20 xl:self-start xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto" aria-label="Solo-Spieler">
           <div className="dl-roster__pool min-w-0 p-4 transition-all duration-300 sm:p-5">
-            <div className="relative z-10 p-5">
+            <div className="relative z-10">
             <div className="flex items-center justify-between gap-3 border-b border-primary/25 pb-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-primary">Spielerpool</div>
@@ -360,7 +360,7 @@ export default function ParticipantManager({
           <div className="grid min-w-0 gap-4 2xl:grid-cols-2">
             {teams.map((team) => (
               <div key={team.id} className="dl-roster__team min-w-0 p-4 transition-all duration-300 sm:p-5">
-                <div className="relative z-10 p-5">
+                <div className="relative z-10">
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { URL } from 'node:url'
 import test from 'node:test'
 
@@ -73,5 +73,15 @@ test('die Draft-Farbvariablen spiegeln farben.ts', () => {
     const wert = farben.match(new RegExp(`export const ${konstante} = '(#[0-9a-f]{6})'`))?.[1]
     assert.ok(wert, konstante)
     assert.match(css, new RegExp(`--draft-${variable}:\\s*${wert};`))
+  }
+})
+
+test('Draft-Komponenten nehmen ihre Farben nur aus farben.ts oder den Draft-Variablen', () => {
+  const ordner = new URL('../src/components/draft/', import.meta.url)
+  const komponenten = readdirSync(ordner).filter((name) => name.endsWith('.tsx')).map((name) => `../src/components/draft/${name}`)
+  const dateien = [...komponenten, '../src/pages/DraftBoard.tsx', '../src/pages/DraftLobbyNeu.tsx']
+  for (const datei of dateien) {
+    const code = quelle(datei)
+    assert.ok(!/#(ef4444|c8a86b|7caec2|c85e4d|70b69c)|rgba\((239,\s*68,\s*68|200,\s*94,\s*77)/i.test(code), datei)
   }
 })

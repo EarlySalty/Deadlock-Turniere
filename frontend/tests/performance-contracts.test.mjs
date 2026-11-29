@@ -59,8 +59,9 @@ test('der Lasttest ist streng auf bekannte lesende Endpunkte begrenzt', () => {
   assert.ok(benchmark.includes("concurrency: 8, requests: 96"))
   assert.ok(benchmark.includes("'/api/health'"))
   assert.ok(benchmark.includes("'/api/draft/heroes'"))
-  assert.ok(benchmark.includes("'/api/tournaments/17'"))
-  assert.ok(benchmark.includes("Stopping for errors:"))
+  assert.ok(benchmark.includes('`/api/tournaments/${tournamentId}`'))
+  assert.ok(benchmark.includes("process.argv[2] || 'local'"))
+  assert.ok(benchmark.includes('const P95_LIMIT_MS = 300'))
 })
 
 test('Schriftarten werden nur einmal über HTML angefordert', () => {
@@ -83,7 +84,7 @@ test('Live-Polling bleibt nur bei sichtbaren aktiven Screens hochfrequent', () =
   assert.ok(comp.includes('retry: false'))
 })
 
-test('Profilbasis wird in einem Join statt sechs nacheinander ausgeführten Queries geladen', () => {
+test('Profilkopf lädt Profil, Rang und Avatar in einem Join, Identität, Verlauf und Punkte bleiben eigene Abfragen', () => {
   const leaderboard = read('../../rust/crates/turnier-api/src/leaderboard.rs')
   const route = leaderboard.slice(leaderboard.indexOf('async fn get_player_profile('))
   assert.ok(route.includes('struct ProfileHeadRow') || leaderboard.includes('struct ProfileHeadRow'))
@@ -103,12 +104,16 @@ test('Server-Timing misst die API global und loggt keine privaten dynamischen UR
   assert.ok(app.includes('pool_size = state.pool.size()'))
   assert.ok(app.includes('pool_idle = state.pool.num_idle()'))
   assert.ok(app.includes('server-timing'))
+  const timing = app.slice(app.indexOf('async fn server_timing('), app.indexOf('"turnier request above preferred budget"'))
+  assert.ok(timing.includes('route = %route'))
+  assert.ok(!/uri|request\.path|OriginalUri/.test(timing))
 })
 
 test('Rust-Routen messen langsame Requests und begrenzen parallele Abfragen', () => {
   const app = read('../../rust/crates/turnier-api/src/app.rs')
   const adminRoute = read('../../rust/crates/turnier-api/src/admin/tournaments.rs')
   assert.ok(app.includes('server-timing'))
-  assert.ok(app.includes('duration_ms > 300.0'))
+  assert.ok(app.includes('const SLOW_REQUEST_MS: f64 = 300.0;'))
+  assert.ok(app.includes('duration_ms > SLOW_REQUEST_MS'))
   assert.ok(adminRoute.includes('tokio::try_join!'))
 })

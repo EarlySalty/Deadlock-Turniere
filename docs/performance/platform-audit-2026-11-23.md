@@ -49,7 +49,7 @@ Ursache des roten Laufs vom 28.11.2026: Die Tests wenden die Migrationen aus dem
 ### Live-Verhalten
 
 - **Draft:** Der nötige 1-Sekunden-Takt bleibt für sichtbare aktive Räume, wird jedoch in Hintergrund-Tabs gestoppt. Rückkehr in den Tab löst weiterhin einen aktuellen Fetch aus.
-- **Observer:** Sessions werden bei aktiven Sessions alle 2 s, sonst alle 10 s abgefragt; Bot-Lease bei Reservierung alle 3 s, sonst alle 15 s; Sitzungsdetails nur bei echten Live-Sessions alle 1 s, bei wartenden alle 5 s und bei abgeschlossenen nicht mehr. Hintergrund-Tabs pausieren.
+- **Observer:** Sessions werden bei aktiven Sessions alle 2 s, sonst alle 10 s abgefragt; Bot-Lease bei Reservierung alle 3 s, sonst alle 15 s; Sitzungsdetails bei Live-Sessions alle 1 s, in allen übrigen offenen Zuständen (wartend, Paarung, gestört, Fehler) alle 5 s und bei abgeschlossenen nicht mehr. Hintergrund-Tabs pausieren.
 - **Schriftladen:** Google-Fonts-Aufruf nur in `index.html` mit `preconnect`, der doppelte CSS-`@import` entfällt.
 - **Route-Splitting:** Auch Home und Draft-Lobby werden bei Bedarf geladen; die gemeinsame Header-Leiste bleibt beim Lazy-Load über ein Suspense innerhalb des Layouts sichtbar. Der Vite-Hauptchunk sank dabei von ca. **76 KB gzip auf 24 KB gzip** (Build vom 28.11.2026: 23,9 KB gzip). Teilweise wanderte Code in einen separaten Shared-Chunk (ca. 41 KB gzip), sodass dies **nicht** einer garantierten Reduktion der gesamten Seitenlast um 52 KB entspricht.
 - Vorherige Optimierungen: React Query Stale-Times und Lazy-Loads für Admin, Turnier, Rangliste und Draft-Board.

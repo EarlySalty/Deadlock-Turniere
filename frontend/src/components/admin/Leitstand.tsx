@@ -32,13 +32,13 @@ function ActionRow({
     <div className="rounded-lg border border-border bg-card-hover/40 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <span>Match {item.match_id}</span>
-            <span className="text-[10px] uppercase tracking-wider text-muted">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+            <span className="whitespace-nowrap">Match {item.match_id}</span>
+            <span className="whitespace-nowrap text-[10px] uppercase tracking-wider text-muted">
               Runde {item.match_round}
             </span>
             <span
-              className={`flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] ${
+              className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] ${
                 item.on_stream
                   ? 'bg-primary/15 text-primary'
                   : 'bg-muted/15 text-muted'

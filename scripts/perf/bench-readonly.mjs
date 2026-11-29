@@ -8,29 +8,31 @@ const targets = {
   staging: 'http://127.0.0.1:8901',
   public: 'https://deutsche-deadlock-community.de/turnier',
 }
-const coreRoutes = [
+const coreRoutes = tournamentId => [
   ['health', '/api/health'],
   ['heroes', '/api/draft/heroes'],
-  ['tournament-17', '/api/tournaments/17'],
+  ['tournament-detail', `/api/tournaments/${tournamentId}`],
 ]
-const siteRoutes = [
-  ...coreRoutes,
+const siteRoutes = tournamentId => [
+  ...coreRoutes(tournamentId),
   ['tournaments-list', '/api/tournaments'],
   ['leaderboard', '/api/leaderboard'],
 ]
+const P95_LIMIT_MS = 300
 const stages = [
   { concurrency: 1, requests: 24 },
   { concurrency: 4, requests: 56 },
   { concurrency: 8, requests: 96 },
 ]
-const choice = process.argv[2] || 'both'
+const choice = process.argv[2] || 'local'
 const scope = process.argv[3] || 'core'
-if (!['both', 'local', 'public', 'staging'].includes(choice) || !['core', 'site'].includes(scope)) {
-  console.error('Usage: node scripts/perf/bench-readonly.mjs [local|public|staging|both] [core|site]')
+const requestedTournament = process.argv[4]
+if (!['both', 'local', 'public', 'staging'].includes(choice) || !['core', 'site'].includes(scope)
+  || (requestedTournament !== undefined && !/^[1-9][0-9]*$/.test(requestedTournament))) {
+  console.error('Usage: node scripts/perf/bench-readonly.mjs [local (default)|public|staging|both] [core (default)|site] [tournament-id]')
   process.exit(2)
 }
 const chosen = choice === 'both' ? ['local', 'public'] : [choice]
-const routes = scope === 'site' ? siteRoutes : coreRoutes
 const results = []
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * q) - 1)]
@@ -66,6 +68,25 @@ function measure(url, agent) {
     req.end()
   })
 }
+async function firstTournamentId(base, agent) {
+  const url = new URL(base + '/api/tournaments')
+  const module = url.protocol === 'https:' ? https : http
+  const body = await new Promise((resolve, reject) => {
+    const req = module.request(url, { agent, method: 'GET', headers: { Accept: 'application/json' }, timeout: 3500 }, res => {
+      let text = ''
+      res.on('data', chunk => { text += chunk })
+      res.on('end', () => res.statusCode === 200 ? resolve(text) : reject(new Error('status ' + res.statusCode)))
+      res.on('error', reject)
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('error', reject)
+    req.end()
+  })
+  const list = JSON.parse(body)
+  const id = Array.isArray(list) && list.length ? list[0].id : null
+  if (!Number.isInteger(id)) throw new Error('no public tournament on ' + base)
+  return id
+}
 function summarize(target, route, stage, samples, elapsed) {
   const ok = samples.filter(s => s.status === 200)
   const sorted = ok.map(s => s.totalMs).sort((a, b) => a - b)
@@ -91,6 +112,17 @@ for (const target of chosen) {
   const agent = target === 'public'
     ? new https.Agent({ keepAlive: true, maxSockets: 8, maxFreeSockets: 8 })
     : new http.Agent({ keepAlive: true, maxSockets: 8, maxFreeSockets: 8 })
+  let tournamentId = requestedTournament
+  if (tournamentId === undefined) {
+    try {
+      tournamentId = await firstTournamentId(base, agent)
+    } catch (e) {
+      console.error('Cannot pick a tournament for ' + target + ': ' + e.message + '. Pass a tournament id as third argument.')
+      agent.destroy()
+      process.exit(2)
+    }
+  }
+  const routes = scope === 'site' ? siteRoutes(tournamentId) : coreRoutes(tournamentId)
   for (const [name, path] of routes) {
     const url = new URL(base + path)
     for (let i = 0; i < 8; i++) await measure(url, agent)
@@ -114,8 +146,8 @@ for (const target of chosen) {
       const summary = summarize(target, name, stage, samples, performance.now() - started)
       results.push(summary)
       console.log(JSON.stringify(summary))
-      if (summary.errors || (summary.p95 !== null && summary.p95 > 300)) {
-        console.error('Stopping for errors: or p95 >300 ms: ' + target + ' ' + name)
+      if (summary.errors || (summary.p95 !== null && summary.p95 > P95_LIMIT_MS)) {
+        console.error('Stopping after ' + target + ' ' + name + ': ' + summary.errors + ' errors, p95 ' + summary.p95 + ' ms (limit ' + P95_LIMIT_MS + ' ms)')
         agent.destroy()
         process.exit(1)
       }

@@ -96,6 +96,9 @@ fn build_cors(state: &AppState) -> CorsLayer {
         .allow_credentials(true)
 }
 
+const SLOW_REQUEST_MS: f64 = 300.0;
+const PREFERRED_REQUEST_MS: f64 = 100.0;
+
 async fn server_timing(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let method = request.method().clone();
     let route = request
@@ -108,7 +111,7 @@ async fn server_timing(State(state): State<AppState>, request: Request, next: Ne
     let mut response = next.run(request).await;
     let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
 
-    if duration_ms > 300.0 {
+    if duration_ms > SLOW_REQUEST_MS {
         tracing::warn!(
             method = %method,
             route = %route,
@@ -118,7 +121,7 @@ async fn server_timing(State(state): State<AppState>, request: Request, next: Ne
             pool_idle = state.pool.num_idle(),
             "slow turnier request"
         );
-    } else if duration_ms > 100.0 {
+    } else if duration_ms > PREFERRED_REQUEST_MS {
         tracing::debug!(
             method = %method,
             route = %route,

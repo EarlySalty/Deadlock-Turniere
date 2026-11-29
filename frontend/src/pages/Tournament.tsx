@@ -864,7 +864,7 @@ export default function Tournament() {
                     const isMyTeam = userTeam?.id === team.id
                     return (
                       <div key={team.id} className="dl-roster__team group min-w-0 p-5 transition-all duration-300" data-own={isMyTeam || undefined}>
-                        <div className="relative z-10 space-y-4 p-5">
+                        <div className="relative z-10 space-y-4">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <h4 className="dl-roster__team-name wrap-anywhere group-hover:text-primary transition-colors">{team.name}</h4>
