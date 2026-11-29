@@ -345,11 +345,11 @@ export default function TournamentManager({
         {tournament.status === 'registration' && (
           <p className="text-xs text-muted">
             {tournament.invite_mode === 'solo_only' && tournament.team_size <= 1
-              ? 'Bei 1v1 spielt jeder für sich. Beim Öffnen des Check-ins, auch automatisch zur geplanten Zeit, bekommt jeder angemeldete Spieler sein eigenes Team.'
+              ? 'Bei 1v1 spielt jeder für sich. Beim Öffnen des Check-ins, auch automatisch zur geplanten Zeit, bekommt jeder angemeldete Spieler sein eigenes Team. Ohne Anmeldung bleibt die Anmeldung auch nach der geplanten Zeit offen.'
               : tournament.invite_mode === 'solo_only'
               ? 'Nach dem Öffnen checken die Spieler ein. Danach baut ihr die Teams im Team-Builder unter „Teilnehmer“, oder ein Admin bildet sie unter „Check-in“ mit „Teams ausgleichen“.'
               : teamCount === 0
-                ? 'Noch gibt es kein Team. Der Check-in lässt sich erst öffnen, wenn mindestens ein Team angelegt ist.'
+                ? 'Noch gibt es kein Team. Der Check-in öffnet sich, sobald ein Team existiert oder genug Solo-Anmeldungen für ein Team vorliegen. Bis dahin bleibt die Anmeldung auch nach der geplanten Zeit offen.'
                 : 'Vor dem Öffnen des Check-ins alle Teams vervollständigen und Captains kontrollieren.'}
           </p>
         )}
