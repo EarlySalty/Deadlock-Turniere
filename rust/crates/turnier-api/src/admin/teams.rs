@@ -628,13 +628,14 @@ async fn promote_bench_captain(
         .await?;
         return Ok(());
     }
+    let partner = bench_swap_partner(tx, team_id, new_captain, old_captain).await?;
     let swapped = sqlx::query(
         r#"UPDATE turnier."team_members" SET is_bench = (discord_id = $3)
          WHERE team_id = $1 AND discord_id IN ($2, $3)"#,
     )
     .bind(team_id)
     .bind(new_captain)
-    .bind(old_captain)
+    .bind(partner)
     .execute(&mut **tx)
     .await?;
     if swapped.rows_affected() != 2 {
@@ -643,6 +644,32 @@ async fn promote_bench_captain(
         ));
     }
     Ok(())
+}
+
+async fn bench_swap_partner(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    team_id: i64,
+    new_captain: i64,
+    old_captain: i64,
+) -> WebResult<i64> {
+    let partner: Option<i64> = sqlx::query_scalar(
+        r#"SELECT tm.discord_id FROM turnier."team_members" tm
+         JOIN turnier."teams" t ON t.id = tm.team_id
+         WHERE tm.team_id = $1 AND NOT tm.is_bench AND tm.discord_id <> $2
+         ORDER BY tm.discord_id = $3 DESC,
+                  EXISTS (SELECT 1 FROM turnier."tournament_checkins" c
+                          WHERE c.tournament_id = t.tournament_id AND c.discord_id = tm.discord_id),
+                  tm.joined_at DESC, tm.id DESC
+         LIMIT 1"#,
+    )
+    .bind(team_id)
+    .bind(new_captain)
+    .bind(old_captain)
+    .fetch_optional(&mut **tx)
+    .await?;
+    partner.ok_or_else(|| {
+        WebError::bad_request(turnier_core::bench::SeatError::StartersFull.message())
+    })
 }
 
 /// `DELETE .../teams/{team_id}/members/{discord_id}`: Mitglied entfernen.
@@ -654,6 +681,7 @@ async fn remove_member(
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
+    let team_size: i64 = tournament.try_get("team_size")?;
     let team = load_team_or_404(&mut *tx, tournament_id, team_id).await?;
     let captain: i64 = team.get("captain_discord_id");
     let discord_id_i64 = db::parse_participant_id(&discord_id)?;
@@ -681,7 +709,7 @@ async fn remove_member(
         .execute(&mut *tx)
         .await?;
     if captain == discord_id_i64 {
-        reassign_or_clear_captain(&mut tx, team_id).await?;
+        reassign_or_clear_captain(&mut tx, team_id, team_size).await?;
     }
 
     audit(
@@ -858,7 +886,7 @@ async fn move_member(
     }
     let source_captain: i64 = source_team.get("captain_discord_id");
     if source_captain == discord_id_i64 {
-        reassign_or_clear_captain(&mut tx, from_team_id).await?;
+        reassign_or_clear_captain(&mut tx, from_team_id, team_size).await?;
     }
 
     audit(

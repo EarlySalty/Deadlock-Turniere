@@ -528,8 +528,8 @@ export default function TeamBuilderPanel({
 
   const snapshot = useMemo(() => snapshotOf(teams, signups, checkedInIds), [teams, signups, checkedInIds])
   const view = useMemo(
-    () => buildView(teams, signups, edits, { teamSize, checkedIn: checkedInIds }),
-    [teams, signups, edits, teamSize, checkedInIds],
+    () => buildView(teams, signups, edits, { teamSize, benchSlots, checkedIn: checkedInIds }),
+    [teams, signups, edits, teamSize, benchSlots, checkedInIds],
   )
   const steps = useMemo(() => planSave(snapshot, edits, teamSize, benchSlots), [snapshot, edits, teamSize, benchSlots])
   const captains = useMemo(() => captainChanges(view, snapshot, edits, steps, teamSize), [view, snapshot, edits, steps, teamSize])

@@ -46,6 +46,7 @@ export interface ServerSnapshot {
 
 export interface BuilderContext {
   teamSize?: number
+  benchSlots?: number
   checkedIn?: string[]
 }
 
@@ -131,9 +132,14 @@ interface CaptainCandidate {
   joinRank: number
 }
 
-function pickCaptain(candidates: CaptainCandidate[], checkedIn: Set<string>): string | null {
+function eligibleCaptains(candidates: CaptainCandidate[], teamSize: number): CaptainCandidate[] {
+  const starters = candidates.filter((c) => !c.bench)
+  return starters.length >= teamSize ? starters : candidates
+}
+
+function pickCaptain(candidates: CaptainCandidate[], checkedIn: Set<string>, teamSize: number): string | null {
   const absent = (c: CaptainCandidate) => (checkedIn.has(c.discordId) ? 0 : 1)
-  const ranked = [...candidates].sort(
+  const ranked = [...eligibleCaptains(candidates, teamSize)].sort(
     (a, b) => absent(a) - absent(b) || Number(a.bench) - Number(b.bench) || a.joinRank - b.joinRank,
   )
   return ranked[0]?.discordId ?? null
@@ -187,13 +193,16 @@ function resolveCaptain(
   memberIds: string[],
   snapshot: ServerSnapshot,
   edits: BuilderEdits,
+  succession: Map<string, string | null>,
   teamSize: number,
 ): string | null {
   const wanted = edits.captains[key]
   if (wanted && memberIds.includes(wanted)) return wanted
   const current = snapshot.teams.find((team) => team.key === key)?.captainId ?? null
   if (current && memberIds.includes(current)) return current
-  return pickCaptain(viewCandidates(key, memberIds, snapshot, teamSize), new Set(snapshot.checkedIn))
+  const successor = current ? succession.get(key) : null
+  if (successor && memberIds.includes(successor)) return successor
+  return pickCaptain(viewCandidates(key, memberIds, snapshot, teamSize), new Set(snapshot.checkedIn), teamSize)
 }
 
 export function buildView(
@@ -205,6 +214,8 @@ export function buildView(
   const teamSize = context.teamSize ?? Number.MAX_SAFE_INTEGER
   const players = playersFromServer(teams, signups)
   const snapshot = snapshotOf(teams, signups, context.checkedIn)
+  const steps = planSave(snapshot, edits, teamSize, context.benchSlots)
+  const succession = captainsAfterSteps(snapshot, edits, steps, teamSize)
   const locations = finalLocations(snapshot, edits)
   const ids = orderedIds(snapshot, edits)
   const membersOf = (key: string | null) =>
@@ -222,7 +233,7 @@ export function buildView(
         serverId: team.serverId,
         name: edits.names[team.key] ?? team.name,
         members,
-        captainId: resolveCaptain(team.key, memberIds, snapshot, edits, teamSize),
+        captainId: resolveCaptain(team.key, memberIds, snapshot, edits, succession, teamSize),
       }
     }),
     pool: membersOf(null),
@@ -455,7 +466,7 @@ function leaveTeam(sim: Simulation, team: SimulatedTeam | undefined, discordId: 
   if (!team) return
   team.members = team.members.filter((m) => m.discordId !== discordId)
   if (team.captain !== discordId) return
-  team.captain = pickCaptain(team.members, sim.checkedIn)
+  team.captain = pickCaptain(team.members, sim.checkedIn, sim.teamSize)
   const captain = team.members.find((m) => m.discordId === team.captain)
   if (captain) captain.bench = false
 }

@@ -147,17 +147,22 @@ pub async fn ensure_team_not_locked(
 pub async fn reassign_or_clear_captain(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     team_id: i64,
+    team_size: i64,
 ) -> WebResult<()> {
     let next_captain: Option<i64> = sqlx::query_scalar(
         r#"SELECT tm.discord_id FROM turnier."team_members" tm
          JOIN turnier."teams" t ON t.id = tm.team_id
          WHERE tm.team_id = $1
+           AND (NOT tm.is_bench
+                OR (SELECT COUNT(*) FROM turnier."team_members" s
+                    WHERE s.team_id = $1 AND NOT s.is_bench) < $2)
          ORDER BY NOT EXISTS (SELECT 1 FROM turnier."tournament_checkins" c
                               WHERE c.tournament_id = t.tournament_id AND c.discord_id = tm.discord_id),
                   tm.is_bench, tm.joined_at, tm.id
          LIMIT 1"#,
     )
     .bind(team_id)
+    .bind(team_size)
     .fetch_optional(&mut **tx)
     .await?;
     let next_captain = next_captain.unwrap_or(0);

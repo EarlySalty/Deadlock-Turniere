@@ -2262,6 +2262,69 @@ async fn bench_conversion_swap_and_captain_change_on_a_full_team() {
 }
 
 #[tokio::test]
+async fn bench_captain_is_installed_on_a_captainless_full_team() {
+    let ctx = setup().await;
+    let admin_token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament_id = seed_tournament(&ctx.pool, "Ohne Captain", "registration", 3).await;
+    let team_id = seed_team(&ctx.pool, tournament_id, "Kopflos", CAPTAIN_ID).await;
+    seed_member(&ctx.pool, team_id, PLAYER_ID).await;
+    seed_member(&ctx.pool, team_id, INVITED_ID).await;
+    let admin_base = format!("/api/admin/tournaments/{tournament_id}");
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&admin_token),
+        Method::PUT,
+        &admin_base,
+        Some(json!({ "team_size": 2, "bench_slots": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query("UPDATE turnier.teams SET captain_discord_id = 0 WHERE id = $1")
+        .bind(team_id)
+        .execute(&ctx.pool)
+        .await
+        .expect("clear captain");
+    sqlx::query(
+        "UPDATE turnier.team_members SET role = 'member', is_bench = (discord_id = $2) WHERE team_id = $1",
+    )
+    .bind(team_id)
+    .bind(id(INVITED_ID))
+    .execute(&ctx.pool)
+    .await
+    .expect("captainless lineup");
+    sqlx::query(
+        "INSERT INTO turnier.tournament_checkins (tournament_id, discord_id, checked_in_at) VALUES ($1, $2, now())",
+    )
+    .bind(tournament_id)
+    .bind(id(INVITED_ID))
+    .execute(&ctx.pool)
+    .await
+    .expect("bench check-in");
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&admin_token),
+        Method::PUT,
+        &format!("{admin_base}/teams/{team_id}/captain"),
+        Some(json!({ "discord_id": INVITED_ID })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        bench_ids(&ctx.pool, team_id).await,
+        vec![PLAYER_ID.to_string()]
+    );
+    let captain: i64 =
+        sqlx::query_scalar("SELECT captain_discord_id FROM turnier.teams WHERE id = $1")
+            .bind(team_id)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("captain");
+    assert_eq!(captain, id(INVITED_ID));
+}
+
+#[tokio::test]
 async fn open_checkin_needs_a_team_or_enough_solos_for_one() {
     let ctx = setup().await;
     let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;

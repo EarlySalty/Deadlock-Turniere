@@ -1353,7 +1353,7 @@ pub async fn finalize_checkin(
         let mut sorted_affected: Vec<i64> = affected_team_ids.iter().copied().collect();
         sorted_affected.sort_unstable();
         for team_id in sorted_affected {
-            sync_team_captain(&mut tx, team_id).await?;
+            sync_team_captain(&mut tx, team_id, team_size).await?;
         }
 
         // Optionales Vorrücken.
@@ -1529,17 +1529,22 @@ pub async fn finalize_checkin(
 async fn sync_team_captain(
     tx: &mut Transaction<'_, Postgres>,
     team_id: i64,
+    team_size: i64,
 ) -> TournamentResult<()> {
     let members: Vec<(i64,)> = sqlx::query_as(
         "SELECT tm.discord_id FROM turnier.team_members tm \
          JOIN turnier.teams t ON t.id = tm.team_id \
          WHERE tm.team_id = $1 \
+           AND (NOT tm.is_bench \
+                OR (SELECT COUNT(*) FROM turnier.team_members s \
+                    WHERE s.team_id = $1 AND NOT s.is_bench) < $2) \
          ORDER BY NOT EXISTS (SELECT 1 FROM turnier.tournament_checkins c \
                               WHERE c.tournament_id = t.tournament_id \
                                 AND c.discord_id = tm.discord_id), \
                   tm.is_bench, tm.joined_at, tm.id",
     )
     .bind(team_id)
+    .bind(team_size)
     .fetch_all(&mut **tx)
     .await?;
     let captain_id = members.first().map(|(d,)| *d);

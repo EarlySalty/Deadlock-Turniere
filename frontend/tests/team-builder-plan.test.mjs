@@ -231,3 +231,78 @@ test('Ein aus einem anderen Team verschobener Spieler behält seinen Beitrittsze
   assert.equal(view.teams[1].captainId, 'x')
   assert.deepEqual(captainChanges(view, snapshot, edits, steps, 6), [])
 })
+
+const captainless = (members) => ({ ...team(1, []), captain_discord_id: '0', members })
+
+const predicted = (roster, checkedIn, teamSize, benchSlots = 1) => {
+  const snapshot = snapshotOf([roster], [], checkedIn)
+  const steps = planSave(snapshot, EMPTY_EDITS, teamSize, benchSlots)
+  const view = buildView([roster], [], EMPTY_EDITS, { teamSize, benchSlots, checkedIn })
+  return { captain: view.teams[0].captainId, changes: captainChanges(view, snapshot, EMPTY_EDITS, steps, teamSize) }
+}
+
+test('Ohne Captain und mit voller Stammbesetzung wird ein eingecheckter Ersatzspieler nicht Captain', () => {
+  const roster = captainless([
+    joined('a', '2026-11-01T10:00:00Z'),
+    joined('b', '2026-11-01T10:01:00Z'),
+    joined('x', '2026-11-01T10:02:00Z', true),
+  ])
+  const { captain, changes } = predicted(roster, ['x'], 2)
+  assert.equal(captain, 'a')
+  assert.deepEqual(changes, [{ teamKey: 's1', discordId: 'a' }])
+})
+
+test('Ohne Captain und mit freiem Stammplatz darf der eingecheckte Ersatzspieler Captain werden', () => {
+  const roster = captainless([joined('a', '2026-11-01T10:00:00Z'), joined('x', '2026-11-01T10:02:00Z', true)])
+  assert.equal(predicted(roster, ['x'], 2).captain, 'x')
+})
+
+test('Ohne Captain und ohne Ersatzspieler wird der früheste Stammspieler Captain', () => {
+  const roster = captainless([joined('a', '2026-11-01T10:00:00Z'), joined('b', '2026-11-01T10:01:00Z')])
+  assert.equal(predicted(roster, [], 2, 0).captain, 'a')
+})
+
+test('Ohne Captain wird ein nicht eingecheckter Ersatzspieler bei voller Stammbesetzung nicht Captain', () => {
+  const roster = captainless([
+    joined('x', '2026-11-01T09:00:00Z', true),
+    joined('a', '2026-11-01T10:00:00Z'),
+    joined('b', '2026-11-01T10:01:00Z'),
+  ])
+  assert.equal(predicted(roster, [], 2).captain, 'a')
+})
+
+test('Ist nur der Captain eingecheckt, bleibt er Captain', () => {
+  const roster = {
+    ...team(1, []),
+    captain_discord_id: 'c',
+    members: [
+      { ...joined('c', '2026-11-01T10:00:00Z'), role: 'captain' },
+      joined('a', '2026-11-01T10:01:00Z'),
+      joined('x', '2026-11-01T10:02:00Z', true),
+    ],
+  }
+  const { captain, changes } = predicted(roster, ['c'], 2)
+  assert.equal(captain, 'c')
+  assert.deepEqual(changes, [])
+})
+
+test('Verlässt der Captain das Team, folgt die Ansicht der Nachfolge des Servers', () => {
+  const roster = {
+    ...team(1, []),
+    captain_discord_id: 'c',
+    members: [
+      { ...joined('c', '2026-11-01T10:00:00Z'), role: 'captain' },
+      joined('a', '2026-11-01T10:01:00Z'),
+      joined('p', '2026-11-01T10:02:00Z'),
+      joined('b', '2026-11-01T10:03:00Z', true),
+    ],
+  }
+  const signups = [signup(20, 'x')]
+  const edits = { ...EMPTY_EDITS, placements: { c: null, x: 's1' } }
+  const snapshot = snapshotOf([roster], signups, ['b'])
+  const steps = planSave(snapshot, edits, 3, 1)
+  assert.equal(captainsAfterSteps(snapshot, edits, steps, 3).get('s1'), 'b')
+  const view = buildView([roster], signups, edits, { teamSize: 3, benchSlots: 1, checkedIn: ['b'] })
+  assert.equal(view.teams[0].captainId, 'b')
+  assert.deepEqual(captainChanges(view, snapshot, edits, steps, 3), [])
+})
