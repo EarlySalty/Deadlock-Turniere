@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bracketStageLabel } from '../src/lib/bracketStage.ts'
+import { bracketStageLabel, bracketStageTitle } from '../src/lib/bracketStage.ts'
 
 const stage = (bracket_type, round) => ({ bracket_type, round })
 
@@ -79,4 +79,23 @@ test('Rundennamen passen für 3 bis 16 Teams zur Bracket-Struktur', () => {
   for (const [teams, labels] of Object.entries(expected)) {
     assert.deepEqual(roundLabels(Number(teams)), labels, `${teams} Teams`)
   }
+})
+
+test('Admin-Titel schreiben Winner und Loser Bracket aus, Grand Final bleibt', () => {
+  const matches = [
+    stage('winners', 1), stage('winners', 2),
+    stage('losers', 1), stage('losers', 2),
+    stage('grand_final', 3), stage('grand_final', 4),
+  ]
+  const titles = matches.map((m) => bracketStageTitle(m, matches))
+  assert.deepEqual(titles, [
+    'Winner Bracket Halbfinale', 'Winner Bracket Finale',
+    'Loser Bracket Runde 1', 'Loser Bracket Finale',
+    'Grand Final', 'Grand Final Reset',
+  ])
+})
+
+test('Admin-Titel im Single Elimination ohne Bracket-Präfix', () => {
+  const matches = [stage('winners', 1), stage('winners', 2), stage('winners', 3)]
+  assert.deepEqual(matches.map((m) => bracketStageTitle(m, matches)), ['Viertelfinale', 'Halbfinale', 'Finale'])
 })

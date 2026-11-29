@@ -76,13 +76,13 @@ export default function ManualResultForm({
       <div className="flex items-center gap-2 mb-3">
         <Gavel size={16} className="text-primary" />
         <h4 className="text-sm font-semibold text-foreground">
-          {isOverride ? 'Ergebnis korrigieren' : 'Manuelles Ergebnis'}
+          {isOverride ? 'Ergebnis korrigieren' : 'Ergebnis eintragen'}
         </h4>
       </div>
       <p className="mb-3 text-xs text-muted">
         {isOverride
           ? `Aktuell eingetragen: ${currentWinner ? `${currentWinner.name} gewinnt` : 'kein Sieger'}.`
-          : 'Dieses Ergebnis kann auch ohne Bot-Lobby oder automatischen Match-Start direkt gesetzt werden.'}
+          : 'Sieger auswählen und speichern. Das geht auch ohne Bot-Lobby oder automatischen Match-Start.'}
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-3">
