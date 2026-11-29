@@ -70,7 +70,7 @@ export default function RulesPanel({ tournamentRules }: { tournamentRules?: stri
           <LoadingSpinner className="py-8" />
         ) : data?.markdown ? (
           <>
-            {(data.stale || isError) && <p role="status" className="mb-5 text-sm text-warning">Die Regeln konnten gerade nicht aktualisiert werden. Du siehst die zuletzt geladene Fassung.</p>}
+            {(data.stale || isError) && <p role="status" className="mb-5 text-sm text-warning">Du siehst die zuletzt geladene Fassung. Sie ist möglicherweise nicht mehr aktuell.</p>}
             <RulesMarkdown markdown={data.markdown.replace(/^# Regeln\s*\n/u, '')} contents />
           </>
         ) : (

@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use std::sync::Arc;
+use tokio::sync::{Mutex, Notify};
 use turnier_config::Config;
 
 const CACHE_TTL: Duration = Duration::from_secs(300);
@@ -29,6 +30,7 @@ struct CacheState {
     last_good: Option<Document>,
     next_attempt: Option<Instant>,
     stale: bool,
+    refreshing: bool,
 }
 
 #[derive(Deserialize)]
@@ -39,13 +41,15 @@ struct Message {
     kind: u8,
 }
 
+#[derive(Clone)]
 pub struct RulesCache {
     client: Option<reqwest::Client>,
     token: String,
     endpoint: String,
     discord_url: String,
     request_timeout: Duration,
-    state: Mutex<CacheState>,
+    state: Arc<Mutex<CacheState>>,
+    refresh_done: Arc<Notify>,
 }
 
 impl RulesCache {
@@ -71,17 +75,51 @@ impl RulesCache {
                 config.discord_guild_id
             ),
             request_timeout,
-            state: Mutex::new(CacheState::default()),
+            state: Arc::new(Mutex::new(CacheState::default())),
+            refresh_done: Arc::new(Notify::new()),
         }
     }
 
     pub async fn get(&self) -> RulesResponse {
-        let mut state = self.state.lock().await;
-        if state.next_attempt.is_none_or(|next| Instant::now() >= next) {
-            let fetched = tokio::time::timeout(self.request_timeout, self.fetch())
-                .await
-                .map_err(|_| "request timed out".to_string())
-                .and_then(|result| result);
+        loop {
+            let done = self.refresh_done.notified();
+            tokio::pin!(done);
+            done.as_mut().enable();
+            let mut state = self.state.lock().await;
+            let due = state.next_attempt.is_none_or(|next| Instant::now() >= next);
+            if due && !state.refreshing {
+                state.refreshing = true;
+                state.stale = state.last_good.is_some();
+                let cache = self.clone();
+                tokio::spawn(async move { cache.refresh().await });
+            }
+            if state.last_good.is_some() || !state.refreshing {
+                return self.response(&state);
+            }
+            drop(state);
+            done.await;
+        }
+    }
+
+    fn response(&self, state: &CacheState) -> RulesResponse {
+        RulesResponse {
+            markdown: state
+                .last_good
+                .as_ref()
+                .map(|document| document.markdown.clone()),
+            fetched_at: state.last_good.as_ref().map(|document| document.fetched_at),
+            stale: state.stale,
+            discord_url: self.discord_url.clone(),
+        }
+    }
+
+    async fn refresh(&self) {
+        let fetched = tokio::time::timeout(self.request_timeout, self.fetch())
+            .await
+            .map_err(|_| "request timed out".to_string())
+            .and_then(|result| result);
+        {
+            let mut state = self.state.lock().await;
             match fetched {
                 Ok(markdown) => {
                     state.last_good = Some(Document {
@@ -101,16 +139,9 @@ impl RulesCache {
                     state.next_attempt = Some(Instant::now() + FAILURE_TTL);
                 }
             }
+            state.refreshing = false;
         }
-        RulesResponse {
-            markdown: state
-                .last_good
-                .as_ref()
-                .map(|document| document.markdown.clone()),
-            fetched_at: state.last_good.as_ref().map(|document| document.fetched_at),
-            stale: state.stale,
-            discord_url: self.discord_url.clone(),
-        }
+        self.refresh_done.notify_waiters();
     }
 
     async fn fetch(&self) -> Result<String, String> {
@@ -184,19 +215,23 @@ mod tests {
         Json, Router,
     };
     use serde_json::json;
-    use std::sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
-    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[derive(Default)]
     struct MockDiscord {
         fail: AtomicBool,
         calls: AtomicUsize,
+        slow: AtomicBool,
+        entered: Notify,
+        release: Notify,
     }
 
     async fn messages(State(state): State<Arc<MockDiscord>>) -> Response {
         state.calls.fetch_add(1, Ordering::SeqCst);
+        if state.slow.load(Ordering::SeqCst) {
+            state.entered.notify_one();
+            state.release.notified().await;
+        }
         if state.fail.load(Ordering::SeqCst) {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
@@ -239,15 +274,61 @@ mod tests {
         assert_eq!(mock.calls.load(Ordering::SeqCst), 1);
 
         mock.fail.store(true, Ordering::SeqCst);
+        mock.slow.store(true, Ordering::SeqCst);
         cache.state.lock().await.next_attempt = None;
-        let stale = cache.get().await;
+        let stale = tokio::time::timeout(Duration::from_millis(250), cache.get())
+            .await
+            .expect("cached reader must not wait");
+        tokio::time::timeout(Duration::from_secs(2), mock.entered.notified())
+            .await
+            .unwrap();
+        let concurrent = tokio::time::timeout(Duration::from_millis(250), cache.get())
+            .await
+            .expect("concurrent reader must not wait");
+        assert_eq!(concurrent.markdown, first.markdown);
+        assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
+        let done = cache.refresh_done.notified();
+        tokio::pin!(done);
+        done.as_mut().enable();
+        mock.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(2), done)
+            .await
+            .unwrap();
+        mock.slow.store(false, Ordering::SeqCst);
         assert!(stale.stale);
         assert_eq!(stale.markdown, first.markdown);
         assert_eq!(stale.fetched_at, first.fetched_at);
         assert_eq!(cache.get().await.markdown, first.markdown);
         assert_eq!(mock.calls.load(Ordering::SeqCst), 2);
 
-        let empty = RulesCache::from_config(&config).get().await;
+        assert!(!cache.state.lock().await.refreshing);
+        let empty_cache = RulesCache::from_config(&config);
+        mock.slow.store(true, Ordering::SeqCst);
+        let cold1 = tokio::spawn({
+            let cache = empty_cache.clone();
+            async move { cache.get().await }
+        });
+        tokio::time::timeout(Duration::from_secs(2), mock.entered.notified())
+            .await
+            .unwrap();
+        let cold2 = tokio::spawn({
+            let cache = empty_cache.clone();
+            async move { cache.get().await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!cold1.is_finished());
+        assert!(!cold2.is_finished());
+        mock.release.notify_one();
+        let empty = tokio::time::timeout(Duration::from_secs(2), cold1)
+            .await
+            .unwrap()
+            .unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(2), cold2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(second.markdown.is_none());
+        assert_eq!(mock.calls.load(Ordering::SeqCst), 3);
         assert!(empty.markdown.is_none());
         assert!(empty.fetched_at.is_none());
         assert!(empty
