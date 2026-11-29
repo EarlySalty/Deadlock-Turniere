@@ -25,3 +25,20 @@ Acceptance: 401 clears the authenticated header and protected views, stops authe
 - Possible: notifier payloads still use the legacy contract; the broker requires explicit per-effect idempotency. Its response now wraps data in result and errors in error.message.
 - Unnoticed: broker.rs detail_from_body only accepts error/detail strings, so error.message is lost; mocks accepting arbitrary payloads do not enforce the actual router.
 - Twins: create_match_channel, send_match_lobby_info, delete_match_channel, caster DM and caster channel embed omit keys. create_channel_inner and members_list expect flat response fields. Existing routine announcements, lobby announcements, stats, voice moves and scrim outbox effects already carry keys.
+
+## Item 7: roster tooltip clipping
+- Mechanism: TeamRosterTooltip renders an absolutely positioned child in a match card with overflow-hidden; BracketColumns also introduces a horizontal scroll clipping ancestor and motion transforms. A tooltip cannot escape this through z-index alone.
+- Possible: the shared tooltip was implemented as an in-tree overlay rather than a portal; the original match card styling assumed no overlay would extend outside it.
+- Unnoticed: earlier browser checks covered static group and bracket screens, not hover interactions or every populated team slot.
+- Twins: BracketMatch (both slots), GroupStandings, MiniGroupPanel (standings plus match cards), and the BracketView mini-group node (previously lacked a roster tooltip). The public team-list cards render full rosters directly and do not consume TeamRosterTooltip.
+- Acceptance: body portal, fixed placement, edge clamping, upward flip, keyboard dismissal and cleanup; Moli hover screenshots for every populated live WB/LB/GF slot, plus group and mini-group consumers. No production changes.
+
+### Item 7 verification
+- Frontend production build, ESLint and all 66 tests (including four new placement tests): exit 0 on the final opaque-background version.
+- Moli against the patched local build with freshly retrieved public tournament data: 1440x900 and 390x900, 60 populated-slot hover checks. Tournament #17: six WB and two LB slots per viewport; both GF slots unpopulated, so the two populated GF slots of completed tournament #11 were tested per viewport. Six group standings and 14 bracket/mini-group tooltip instances per viewport were also checked (#17 and #16 respectively).
+- All 60 geometry checks passed: fixed body portal, complete roster, viewport containment, unobstructed hit testing, non-overlap with the trigger. Four placements flipped above.
+- Inspected all 60 slot captures using 15 contact sheets of four screenshots; the two initial desktop GF captures were blank despite valid geometry. Both were recaptured separately and their full screenshots opened and inspected successfully. The background is opaque and no roster clipping was visible.
+- Evidence: verification/tooltip-final (60 PNGs, evidence.json and contact-00 through contact-14); replacement desktop GF screenshots and geometry in verification/tooltip-gf. Reproducible scripts in verification/. The keyboard-focus probe in Moli returned no linked tooltip; Escape cleared the state but keyboard opening was not independently verified. This does not affect the requested hover acceptance.
+- No production write, push, merge or deploy. Integrator owns gate-review and deployment.
+
+SICHTPRUEFUNG[SP-1]: 62 Aufnahmen | 2 mit Befund (durch Neuaufnahme behoben) | Bilder unter verification/tooltip-final und verification/tooltip-gf | angesehen: alle 60 Tooltip-Ausschnitte in contact-00 bis contact-14 sowie 11-GF-1440-01.png und 11-GF-1440-02.png in tooltip-gf.
