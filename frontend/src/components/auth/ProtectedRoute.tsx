@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Navigate } from 'react-router-dom'
+import LoginButton from '@/components/auth/LoginButton'
 import { useAuth } from '@/hooks/useAuth'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import Card from '@/components/ui/Card'
@@ -12,14 +12,22 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, requireMod, requireAdmin }: ProtectedRouteProps) {
-  const { user, isLoading, isLoggedIn } = useAuth()
+  const { user, isLoading, isLoggedIn, expired } = useAuth()
 
   if (isLoading) {
     return <LoadingSpinner className="py-20" size={32} />
   }
 
   if (!isLoggedIn) {
-    return <Navigate to="/login" replace />
+    return (
+      <div className="flex items-center justify-center py-20">
+        <Card className="max-w-md space-y-4 text-center">
+          <h2 className="text-xl font-bold">Anmeldung erforderlich</h2>
+          <p className="text-muted">{expired ? 'Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.' : 'Bitte melde dich mit Discord an.'}</p>
+          <LoginButton />
+        </Card>
+      </div>
+    )
   }
 
   if (requireAdmin && !user?.is_admin) {

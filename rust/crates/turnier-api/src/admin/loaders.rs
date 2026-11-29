@@ -11,13 +11,14 @@
 //! unabhängig kompiliert; eine spätere Konsolidierung in ein geteiltes
 //! `crate::loaders`-Modul ist möglich.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
-use futures::{stream, StreamExt, TryStreamExt};
 use serde_json::Value;
 
 use turnier_core::{
-    BracketMatch, BracketMiniGroup, Group, GroupMatch, GroupTeam, LobbyAccess, MatchGame, Team,
-    TeamMember, TournamentSignup,
+    BracketMatch, BracketMiniGroup, Group, GroupMatch, GroupTeam, LobbyAccess, MatchGame,
+    RankProfile, Team, TeamMember, TournamentSignup,
 };
 use turnier_db::Pool;
 
@@ -93,10 +94,29 @@ const MEMBER_SELECT: &str =
                 WHERE discord_name IS NOT NULL AND discord_name != '' GROUP BY discord_id) s \
        ON s.discord_id = tm.discord_id \
      LEFT JOIN turnier.\"user_profiles\" p ON p.discord_id = tm.discord_id \
-     WHERE tm.team_id = $1 ORDER BY tm.joined_at";
+     WHERE tm.team_id = ANY($1) ORDER BY tm.team_id, tm.joined_at";
 
-/// Wandelt eine Mitglieds-Rohzeile in das DTO und reichert den Rang an.
-async fn member_from_row(state: &AppState, row: MemberRow) -> WebResult<TeamMember> {
+async fn load_member_rows(state: &AppState, team_ids: &[i64]) -> WebResult<Vec<MemberRow>> {
+    Ok(sqlx::query_as(MEMBER_SELECT)
+        .bind(team_ids)
+        .fetch_all(&state.pool)
+        .await?)
+}
+
+async fn member_ranks(
+    state: &AppState,
+    rows: &[MemberRow],
+) -> WebResult<HashMap<String, RankProfile>> {
+    crate::public::helpers::enrich_for_ids(
+        state,
+        rows.iter()
+            .map(|row| db::discord_id_to_string(row.discord_id))
+            .collect(),
+    )
+    .await
+}
+
+fn member_from_row(row: MemberRow, ranks: &HashMap<String, RankProfile>) -> WebResult<TeamMember> {
     let discord_id = db::discord_id_to_string(row.discord_id);
     let discord_name = preferred_discord_name(
         &[
@@ -107,16 +127,15 @@ async fn member_from_row(state: &AppState, row: MemberRow) -> WebResult<TeamMemb
         Some(&discord_id),
     );
 
-    // Rang-Anreicherung: Discord-first, DB-Fallback (`_enrich_rank_data`).
     let mut steam_id = row.steam_id;
     let mut rank = row.rank;
     let mut rank_score = row.rank_score;
-    if let Ok(Some(profile)) = state.rank_resolver.rank_profile(&discord_id).await {
+    if let Some(profile) = ranks.get(&discord_id) {
         if profile.steam_id.is_some() {
-            steam_id = profile.steam_id;
+            steam_id = profile.steam_id.clone();
         }
         if profile.rank.is_some() {
-            rank = profile.rank;
+            rank = profile.rank.clone();
         }
         rank_score = profile.rank_score;
     }
@@ -134,16 +153,12 @@ async fn member_from_row(state: &AppState, row: MemberRow) -> WebResult<TeamMemb
     })
 }
 
-/// Lädt die Mitglieder eines Teams (sortiert, angereichert).
 pub async fn load_team_members(state: &AppState, team_id: i64) -> WebResult<Vec<TeamMember>> {
-    let rows: Vec<MemberRow> = sqlx::query_as(MEMBER_SELECT)
-        .bind(team_id)
-        .fetch_all(&state.pool)
-        .await?;
-    stream::iter(rows.into_iter().map(|row| member_from_row(state, row)))
-        .buffered(3)
-        .try_collect()
-        .await
+    let rows = load_member_rows(state, &[team_id]).await?;
+    let ranks = member_ranks(state, &rows).await?;
+    rows.into_iter()
+        .map(|row| member_from_row(row, &ranks))
+        .collect()
 }
 
 /// Rohzeile eines Teams.
@@ -194,9 +209,19 @@ pub async fn load_teams_for_tournament(
     .bind(tournament_id)
     .fetch_all(&state.pool)
     .await?;
-    stream::iter(rows.into_iter().map(|row| async move {
-        let members = load_team_members(state, row.id).await?;
-        Ok::<_, crate::error::WebError>(Team {
+    let team_ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+    let member_rows = load_member_rows(state, &team_ids).await?;
+    let ranks = member_ranks(state, &member_rows).await?;
+    let mut members_by_team: HashMap<i64, Vec<TeamMember>> = HashMap::new();
+    for member_row in member_rows {
+        let team_id = member_row.team_id;
+        let member = member_from_row(member_row, &ranks)?;
+        members_by_team.entry(team_id).or_default().push(member);
+    }
+    let mut teams = Vec::with_capacity(rows.len());
+    for row in rows {
+        let members = members_by_team.remove(&row.id).unwrap_or_default();
+        teams.push(Team {
             id: row.id,
             tournament_id: row.tournament_id,
             name: row.name,
@@ -205,11 +230,9 @@ pub async fn load_teams_for_tournament(
             created_at: db::ts_to_string(row.created_at),
             recruitment_status: parse_enum(&row.recruitment_status)?,
             members,
-        })
-    }))
-    .buffered(2)
-    .try_collect()
-    .await
+        });
+    }
+    Ok(teams)
 }
 
 /// Rohzeile einer Gruppen-Tabellenzeile.
@@ -286,7 +309,8 @@ pub async fn load_groups_for_tournament(pool: &Pool, tournament_id: i64) -> WebR
         let match_rows: Vec<GroupMatchRow> = sqlx::query_as(
             r#"SELECT id, group_id, team1_id, team2_id, winner_id, status, steam_party_id, party_code,
                     deadlock_match_id, match_duration_s, match_stats, hero_assignments, scheduled_at, played_at
-             FROM turnier."group_matches" WHERE group_id = $1"#,
+             FROM turnier."group_matches" WHERE group_id = $1
+             ORDER BY scheduled_at ASC NULLS LAST, id ASC"#,
         )
         .bind(g.id)
         .fetch_all(pool)
@@ -513,7 +537,15 @@ pub async fn load_signups_for_tournament(
     .fetch_all(&state.pool)
     .await?;
 
-    stream::iter(rows.into_iter().map(|row| async move {
+    let ranks = crate::public::helpers::enrich_for_ids(
+        state,
+        rows.iter()
+            .map(|row| db::discord_id_to_string(row.discord_id))
+            .collect(),
+    )
+    .await?;
+    let mut signups = Vec::with_capacity(rows.len());
+    for row in rows {
         let discord_name = preferred_discord_name(
             &[
                 row.profile_display_name.as_deref(),
@@ -528,17 +560,17 @@ pub async fn load_signups_for_tournament(
         let mut steam_id = row.steam_id;
         let mut rank = row.rank;
         let mut rank_score = row.rank_score;
-        if let Ok(Some(profile)) = state.rank_resolver.rank_profile(&discord_id).await {
+        if let Some(profile) = ranks.get(&discord_id) {
             if profile.steam_id.is_some() {
-                steam_id = profile.steam_id;
+                steam_id = profile.steam_id.clone();
             }
             if profile.rank.is_some() {
-                rank = profile.rank;
+                rank = profile.rank.clone();
             }
             rank_score = profile.rank_score;
         }
 
-        Ok::<_, crate::error::WebError>(TournamentSignup {
+        signups.push(TournamentSignup {
             id: row.id,
             tournament_id: row.tournament_id,
             discord_id,
@@ -548,9 +580,7 @@ pub async fn load_signups_for_tournament(
             rank_score,
             team_id: row.team_id,
             signed_up_at: db::ts_to_string(row.signed_up_at),
-        })
-    }))
-    .buffered(4)
-    .try_collect()
-    .await
+        });
+    }
+    Ok(signups)
 }

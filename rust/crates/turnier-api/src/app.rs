@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
-use axum::http::header::HOST;
+use axum::http::header::{HOST, SET_COOKIE};
 use axum::http::HeaderValue;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -16,7 +16,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 use turnier_core::UserSession;
 
 use crate::error::WebError;
-use crate::extract::AuthUser;
+use crate::extract::{AuthUser, SessionRefresh};
 use crate::state::AppState;
 use crate::{
     account, admin, auth, consent, draft, internal_automatik, internal_scrims, leaderboard,
@@ -30,6 +30,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/me", get(me))
         .route("/api/health", get(health))
+        .route("/api/rules", get(rules))
         .merge(auth::router())
         .merge(account::router())
         .merge(public::router())
@@ -62,6 +63,10 @@ pub fn build_router(state: AppState) -> Router {
 /// `GET /api/me`: die aktuelle Nutzer-Session.
 async fn me(AuthUser(user): AuthUser) -> Json<UserSession> {
     Json(user)
+}
+
+async fn rules(State(state): State<AppState>) -> Json<turnier_discord::rules::RulesResponse> {
+    Json(state.rules.get().await)
 }
 
 /// `GET /api/health`: Health-Check.
@@ -132,7 +137,7 @@ async fn server_timing(State(state): State<AppState>, request: Request, next: Ne
 
 /// TrustedHost-Äquivalent: lässt nur Requests mit erlaubtem `Host`-Header durch
 /// (`config.allowed_hosts()`), sonst 400, wie Starlettes `TrustedHostMiddleware`.
-async fn host_guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
+async fn host_guard(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let allowed = state.config.allowed_hosts();
     let host = req
         .headers()
@@ -141,7 +146,19 @@ async fn host_guard(State(state): State<AppState>, req: Request, next: Next) -> 
         .map(host_only);
 
     match host {
-        Some(h) if allowed.iter().any(|a| a == &h) => next.run(req).await,
+        Some(h) if allowed.iter().any(|a| a == &h) => {
+            let refresh = SessionRefresh::default();
+            req.extensions_mut().insert(refresh.clone());
+            let mut response = next.run(req).await;
+            if !response.headers().contains_key(SET_COOKIE) {
+                if let Ok(mut slot) = refresh.0.lock() {
+                    if let Some(cookie) = slot.take() {
+                        response.headers_mut().insert(SET_COOKIE, cookie);
+                    }
+                }
+            }
+            response
+        }
         _ => WebError::bad_request("Invalid host header").into_response(),
     }
 }

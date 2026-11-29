@@ -59,7 +59,7 @@ Domänen-Crates kennen das Fundament, die Web-/App-Schicht kennt die Domäne.
 1. **Middleware**: TrustedHost prüft den `Host`-Header gegen `allowed_hosts`; CORS
    spiegelt Methoden/Header mit `allow_credentials`.
 2. **Extractor**: `AuthUser`/`ModUser`/`AdminUser` lesen das Token (Bearer-Header
-   vor Cookie `session_token`), lösen die Session über `turnier_auth::resolve_session`
+   vor Cookie `session_token`), lösen die Session über `turnier_auth::resolve_session_with_lifetime`
    auf und setzen die RBAC-Flags. Public-Routen nutzen keinen Extractor.
 3. **Handler**: ruft die Domänen-Crates (kein Geschäftslogik-Code in turnier-api),
    formt die Antwort als Wire-DTO oder ad-hoc-JSON.

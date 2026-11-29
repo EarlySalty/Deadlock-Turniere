@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { latestActionError } from '@/lib/latestError'
+import ActionError from '@/components/ui/ActionError'
 import Card from '@/components/ui/Card'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
@@ -13,7 +14,8 @@ import {
   useRevertCheckin,
   useUpdateTournament,
 } from '@/hooks/useTournament'
-import { LEAGUE_LABEL, isLeague, leagueFinishConfirm } from '@/lib/league'
+import { LEAGUE_LABEL, isLeague, leagueFinishConfirm, localInputToIso } from '@/lib/league'
+import { registrationWindowError } from '@/lib/registrationWindow'
 import type { Tournament } from '@/types/tournament'
 import ChoiceCards from './settings/ChoiceCards'
 import GameRulesFields from './settings/GameRulesFields'
@@ -42,22 +44,25 @@ interface TournamentManagerProps {
   matchCount: number
   canChangeTournamentMode: boolean
   bracketHasResults?: boolean
+  openBracketMatches?: number
   onFinished?: () => void
+  onRemoved?: (notice: string) => void
   successMessage?: string
   onSuccessMessage?: (text: string) => void
 }
 
-const STATUS_ACTIONS: Record<string, { label: string; confirmMsg: string }> = {
-  draft: { label: 'Anmeldung starten', confirmMsg: 'Turnier-Anmeldung wirklich starten?' },
-  group_phase: { label: 'Zum Bracket', confirmMsg: 'Gruppenphase beenden und Bracket starten?' },
-  bracket: { label: 'Turnier abschließen', confirmMsg: 'Turnier wirklich abschließen?' },
-  completed: { label: 'Archivieren', confirmMsg: 'Turnier ins Archiv verschieben?' },
+const STATUS_ACTIONS: Record<string, { label: string; confirmMsg: string; done: string }> = {
+  draft: { label: 'Anmeldung starten', confirmMsg: 'Turnier-Anmeldung wirklich starten?', done: 'Die Anmeldung ist geöffnet.' },
+  group_phase: { label: 'Zum Bracket', confirmMsg: 'Gruppenphase beenden und Bracket starten?', done: 'Das Bracket ist gestartet.' },
+  bracket: { label: 'Turnier abschließen', confirmMsg: 'Turnier wirklich abschließen?', done: '' },
+  completed: { label: 'Archivieren', confirmMsg: 'Turnier ins Archiv verschieben?', done: 'Das Turnier ist archiviert.' },
 }
 
 function leagueFinishAction(countsForLeaderboard: boolean) {
   return {
     label: 'Turnier abschließen',
     confirmMsg: `${leagueFinishConfirm(countsForLeaderboard)} Das geht erst, wenn alle Spiele gewertet sind.`,
+    done: '',
   }
 }
 
@@ -84,7 +89,9 @@ export default function TournamentManager({
   matchCount,
   canChangeTournamentMode,
   bracketHasResults = false,
+  openBracketMatches = 0,
   onFinished,
+  onRemoved,
   successMessage = '',
   onSuccessMessage,
 }: TournamentManagerProps) {
@@ -103,13 +110,16 @@ export default function TournamentManager({
   const [special, setSpecial] = useState(initial.special)
   const [gameRules, setGameRules] = useState(initial.gameRules)
   const [customJsonError, setCustomJsonError] = useState('')
+  const [dateError, setDateError] = useState('')
   const [setupTab, setSetupTab] = useState<SetupTab>(() => lastSetupTab.get(tournament.id) ?? 'settings')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const setSuccessMessage = (text: string) => onSuccessMessage?.(text)
   const [deleteConfirmationId, setDeleteConfirmationId] = useState<number | null>(null)
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false)
   const deleteConfirmed = deleteConfirmationId === tournament.id
 
   const league = isLeague(form.tournamentMode)
+  const finishBlocked = tournament.status === 'bracket' && openBracketMatches > 0
   const leagueRunning = tournament.status === 'group_phase'
   const modeLocked = !canChangeTournamentMode || (leagueRunning && storedLeague)
   const action =
@@ -127,7 +137,7 @@ export default function TournamentManager({
     generateBracketMutation.isPending
 
   const error = latestActionError([
-    detailsUpdateMutation,
+    ...(settingsOpen ? [] : [detailsUpdateMutation]),
     advanceMutation,
     openCheckinMutation,
     revertCheckinMutation,
@@ -145,6 +155,12 @@ export default function TournamentManager({
   }
 
   const handleSave = () => {
+    const windowError = registrationWindowError(localInputToIso(form.registrationStart), localInputToIso(form.registrationEnd))
+    setDateError(windowError)
+    if (windowError) {
+      selectTab('settings')
+      return
+    }
     const result = buildUpdatePayload({ form, special, gameRules }, initial, tournament, canChangeTournamentMode)
     if (!result.ok) {
       setCustomJsonError(result.error)
@@ -161,13 +177,26 @@ export default function TournamentManager({
     )
   }
 
+  const handleArchive = () => {
+    advanceMutation.mutate(tournament.id, {
+      onSuccess: () => {
+        setArchiveConfirmOpen(false)
+        onRemoved?.(`Turnier „${tournament.name}“ ist archiviert. Du findest es jetzt unter „${tournament.is_test ? 'Test-Modus' : 'Archiv'}“.`)
+      },
+    })
+  }
+
   const handleAdvance = () => {
-    if (!action) return
+    if (!action || finishBlocked) return
+    if (tournament.status === 'completed') {
+      setArchiveConfirmOpen(true)
+      return
+    }
     if (window.confirm(action.confirmMsg)) {
       const finishes = tournament.status === 'bracket' || (storedLeague && leagueRunning)
       advanceMutation.mutate(tournament.id, {
         onSuccess: () => {
-          setSuccessMessage(`Status auf ${action.label} verarbeitet.`)
+          setSuccessMessage(action.done)
           if (finishes) onFinished?.()
         },
       })
@@ -185,7 +214,7 @@ export default function TournamentManager({
   const handleOpenCheckin = () => {
     if (window.confirm('Check-in jetzt öffnen?')) {
       openCheckinMutation.mutate(undefined, {
-        onSuccess: () => setSuccessMessage('Check-in wurde geöffnet.'),
+        onSuccess: () => setSuccessMessage('Der Check-in ist geöffnet.'),
       })
     }
   }
@@ -220,7 +249,7 @@ export default function TournamentManager({
       deleteMutation.mutate(tournament.id, {
         onSuccess: () => {
           setDeleteConfirmationId(null)
-          setSuccessMessage('Turnier wurde gelöscht.')
+          onRemoved?.(`Turnier „${tournament.name}“ wurde gelöscht.`)
         },
         onError: () => {
           setDeleteConfirmationId(null)
@@ -293,7 +322,13 @@ export default function TournamentManager({
             </p>
           )}
           {action && tournament.status !== 'archived' && (
-            <Button variant="primary" size="sm" disabled={isLoading} onClick={handleAdvance}>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={isLoading || finishBlocked}
+              aria-describedby={finishBlocked ? 'finish-blocked-reason' : undefined}
+              onClick={handleAdvance}
+            >
               <ArrowRight size={14} />
               {advanceMutation.isPending ? 'Verarbeitet...' : action.label}
             </Button>
@@ -302,10 +337,33 @@ export default function TournamentManager({
             <p className="text-sm text-muted">Dieses Turnier ist archiviert.</p>
           )}
         </div>
+        {finishBlocked && (
+          <p id="finish-blocked-reason" className="text-xs text-muted">
+            Abschließen geht erst, wenn alle Bracket-Spiele gewertet sind. Noch {openBracketMatches === 1 ? 'ist 1 Spiel' : `sind ${openBracketMatches} Spiele`} offen.
+          </p>
+        )}
         {tournament.status === 'registration' && (
           <p className="text-xs text-muted">
-            Vor dem Öffnen des Check-ins alle Teams vervollständigen und Captains kontrollieren.
+            {tournament.invite_mode === 'solo_only' && tournament.team_size <= 1
+              ? 'Bei 1v1 spielt jeder für sich. Beim Öffnen des Check-ins, auch automatisch zur geplanten Zeit, bekommt jeder angemeldete Spieler sein eigenes Team. Ohne Anmeldung bleibt die Anmeldung auch nach der geplanten Zeit offen.'
+              : tournament.invite_mode === 'solo_only'
+              ? 'Nach dem Öffnen checken die Spieler ein. Danach baut ihr die Teams im Team-Builder unter „Teilnehmer“, oder ein Admin bildet sie unter „Check-in“ mit „Teams ausgleichen“.'
+              : teamCount === 0
+                ? 'Noch gibt es kein Team. Der Check-in öffnet sich, sobald ein Team existiert oder genug Solo-Anmeldungen für ein Team vorliegen. Bis dahin bleibt die Anmeldung auch nach der geplanten Zeit offen.'
+                : 'Vor dem Öffnen des Check-ins alle Teams vervollständigen und Captains kontrollieren.'}
           </p>
+        )}
+        {successMessage && (
+          <div role="status" className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
+            <CheckCircle2 size={16} className="shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{error instanceof Error ? error.message : 'Ein Fehler ist aufgetreten'}</span>
+          </div>
         )}
       </section>
 
@@ -398,6 +456,13 @@ export default function TournamentManager({
       )}
 
 
+            {dateError && (
+              <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 break-words">{dateError}</span>
+              </div>
+            )}
+            <ActionError actions={[detailsUpdateMutation]} />
             <Button
               variant="primary"
               size="sm"
@@ -462,20 +527,6 @@ export default function TournamentManager({
         </div>
       </details>
 
-      {successMessage && (
-        <div className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
-          <CheckCircle2 size={16} />
-          <span>{successMessage}</span>
-        </div>
-      )}
-
-      {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
-          <AlertCircle size={16} />
-          <span>{error instanceof Error ? error.message : 'Ein Fehler ist aufgetreten'}</span>
-        </div>
-      )}
-
       <div className="flex flex-wrap gap-4 border-t border-border pt-4 text-xs text-muted">
         <span>
           <CalendarRange size={12} className="mr-1 inline" />
@@ -485,6 +536,30 @@ export default function TournamentManager({
           Zuletzt geändert: {new Date(tournament.updated_at).toLocaleString('de-DE')}
         </span>
       </div>
+      {archiveConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="archive-confirm-title"
+            className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-4 shadow-xl sm:p-6"
+          >
+            <h3 id="archive-confirm-title" className="text-lg font-semibold text-foreground">Turnier archivieren?</h3>
+            <p className="text-sm text-muted">
+              „{tournament.name}“ verschwindet aus der Live-Liste und liegt danach {tournament.is_test ? 'im Test-Modus' : 'im Archiv'}. Ergebnisse und Platzierungen bleiben erhalten.
+            </p>
+            <ActionError actions={[advanceMutation]} />
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" size="sm" disabled={advanceMutation.isPending} onClick={() => setArchiveConfirmOpen(false)}>
+                Abbrechen
+              </Button>
+              <Button variant="primary" size="sm" disabled={advanceMutation.isPending} onClick={handleArchive}>
+                {advanceMutation.isPending ? 'Archiviert...' : 'Archivieren'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </Card>
   )
 }

@@ -11,9 +11,10 @@ export function useAuth() {
     retry: false,
     staleTime: 5 * 60_000,
   })
+  const { data: expired } = useQuery({ queryKey: ['auth', 'expired'], queryFn: () => false, enabled: false, initialData: false })
   const logout = () => {
     window.location.href = `${AUTH_BASE}/logout`
     queryClient.removeQueries({ queryKey: ['auth'] })
   }
-  return { user, isLoading, isLoggedIn: !!user, logout }
+  return { user, isLoading, isLoggedIn: !!user, expired, logout }
 }

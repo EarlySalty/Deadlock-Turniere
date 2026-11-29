@@ -357,17 +357,23 @@ pub async fn load_teams_for_tournament(
             .fetch_all(pool)
             .await?;
 
-    let mut teams = Vec::with_capacity(team_rows.len());
+    let mut team_members = Vec::with_capacity(team_rows.len());
     for t in team_rows {
         let member_rows = load_member_rows(pool, t.id).await?;
-        let ranks = enrich_for_ids(
-            state,
-            member_rows
-                .iter()
-                .map(|m| db::discord_id_to_string(m.discord_id))
-                .collect(),
-        )
-        .await?;
+        team_members.push((t, member_rows));
+    }
+    let ranks = enrich_for_ids(
+        state,
+        team_members
+            .iter()
+            .flat_map(|(_, rows)| rows.iter())
+            .map(|m| db::discord_id_to_string(m.discord_id))
+            .collect(),
+    )
+    .await?;
+
+    let mut teams = Vec::with_capacity(team_members.len());
+    for (t, member_rows) in team_members {
         let members = member_rows
             .into_iter()
             .map(|m| member_from_row(m, &ranks))
@@ -485,17 +491,14 @@ pub async fn load_team_response(state: &AppState, team_id: i64) -> WebResult<Tea
     })
 }
 
-/// Gebatchter Rang-Lookup für eine Menge Discord-IDs. Fehler des Resolvers
-/// degradieren still zu „kein Profil" (wie im Original `await get_player_rank_profile`,
-/// dessen Fehler dort ebenfalls nicht hart durchschlagen).
-async fn enrich_for_ids(
+pub(crate) async fn enrich_for_ids(
     state: &AppState,
     ids: Vec<String>,
 ) -> WebResult<HashMap<String, RankProfile>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    match state.rank_resolver.rank_profiles(&ids).await {
+    match state.rank_resolver.cached_rank_profiles(&ids).await {
         Ok(map) => Ok(map),
         Err(err) => {
             tracing::warn!(error = %err, "Rang-Anreicherung fehlgeschlagen, ohne Profil weiter");
@@ -699,7 +702,8 @@ pub async fn load_groups_for_tournament(
             r#"SELECT id, group_id, team1_id, team2_id, winner_id, status,
                     deadlock_match_id, match_duration_s, match_stats,
                     hero_assignments, scheduled_at, played_at
-             FROM turnier."group_matches" WHERE group_id = $1"#,
+             FROM turnier."group_matches" WHERE group_id = $1
+             ORDER BY scheduled_at ASC NULLS LAST, id ASC"#,
         )
         .bind(g.id)
         .fetch_all(pool)
@@ -922,6 +926,7 @@ pub fn build_detail_public(
     signups: Vec<TournamentSignupPublic>,
 ) -> TournamentDetailPublic {
     TournamentDetailPublic {
+        qualifiers_per_group: qualifiers_per_group(t.tournament_mode),
         id: t.id,
         name: t.name,
         status: t.status,
@@ -956,6 +961,14 @@ pub fn build_detail_public(
         bracket_matches,
         mini_groups,
         signups,
+    }
+}
+
+pub(crate) fn qualifiers_per_group(mode: turnier_core::TournamentMode) -> usize {
+    if mode == turnier_core::TournamentMode::GroupStage {
+        turnier_engine::engine::groups::QUALIFIERS_PER_GROUP
+    } else {
+        0
     }
 }
 

@@ -2133,3 +2133,417 @@ async fn team_tournament_start_keeps_rosters_unless_fill_is_chosen() {
     .expect("unassigned");
     assert_eq!(unassigned, 5);
 }
+
+#[tokio::test]
+async fn open_checkin_needs_a_team_or_enough_solos_for_one() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let open = |tournament_id: i64| {
+        let app = ctx.app.clone();
+        let token = token.clone();
+        async move {
+            send_json(
+                &app,
+                Some(&token),
+                Method::POST,
+                &format!("/api/admin/tournaments/{tournament_id}/open-checkin"),
+                None,
+            )
+            .await
+        }
+    };
+    let empty_cup = seed_tournament(&ctx.pool, "Teamcup ohne Anmeldung", "registration", 6).await;
+    assert_eq!(open(empty_cup).await.0, StatusCode::BAD_REQUEST);
+
+    let short_cup =
+        seed_tournament(&ctx.pool, "Teamcup mit zu wenig Solos", "registration", 6).await;
+    for player in 0..5_i64 {
+        sqlx::query(
+            "INSERT INTO turnier.tournament_signups (tournament_id, discord_id, discord_name, rank_score, signed_up_at) \
+             VALUES ($1, $2, 'Solo', 0, now())",
+        )
+        .bind(short_cup)
+        .bind(910000000000030000 + player)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo signup");
+    }
+    assert_eq!(open(short_cup).await.0, StatusCode::BAD_REQUEST);
+
+    let solo_cup = seed_tournament(&ctx.pool, "Teamcup nur mit Solos", "registration", 6).await;
+    seed_balance_signups(&ctx.pool, solo_cup).await;
+    let (opened, body) = open(solo_cup).await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
+
+    let solo_empty = seed_tournament(&ctx.pool, "PUG ohne Anmeldung", "registration", 6).await;
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+        .bind(solo_empty)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo only");
+    assert_eq!(open(solo_empty).await.0, StatusCode::BAD_REQUEST);
+
+    let pug = seed_tournament(&ctx.pool, "PUG mit Anmeldungen", "registration", 6).await;
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+        .bind(pug)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo only");
+    seed_balance_signups(&ctx.pool, pug).await;
+    let (opened, body) = open(pug).await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
+    let status: String = sqlx::query_scalar("SELECT status FROM turnier.tournaments WHERE id = $1")
+        .bind(pug)
+        .fetch_one(&ctx.pool)
+        .await
+        .expect("status");
+    assert_eq!(status, "checkin");
+
+    let duel = seed_tournament(&ctx.pool, "1v1 ohne Teams", "registration", 1).await;
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+        .bind(duel)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo only");
+    seed_balance_signups(&ctx.pool, duel).await;
+    let (opened, body) = open(duel).await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
+    let unassigned: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM turnier.tournament_signups WHERE tournament_id = $1 AND team_id IS NULL",
+    )
+    .bind(duel)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("unassigned");
+    assert_eq!(unassigned, 0);
+    let teams: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM turnier.teams WHERE tournament_id = $1")
+            .bind(duel)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("teams");
+    let signups: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM turnier.tournament_signups WHERE tournament_id = $1",
+    )
+    .bind(duel)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("signups");
+    assert!(signups > 0);
+    assert_eq!(teams, signups);
+    let (member_scores, cached_scores): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COALESCE(SUM(tm.rank_score), 0)::bigint FROM turnier.team_members tm \
+                 JOIN turnier.teams t ON t.id = tm.team_id WHERE t.tournament_id = $1), \
+                (SELECT COALESCE(SUM(rc.rank_score), 0)::bigint FROM turnier.rank_cache rc \
+                 JOIN turnier.tournament_signups s ON s.discord_id = rc.discord_id \
+                 WHERE s.tournament_id = $1)",
+    )
+    .bind(duel)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("rank scores");
+    assert!(cached_scores > 0);
+    assert_eq!(member_scores, cached_scores);
+
+    let empty_duel = seed_tournament(&ctx.pool, "1v1 ohne Anmeldung", "registration", 1).await;
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+        .bind(empty_duel)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo only");
+    assert_eq!(open(empty_duel).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn finish_waits_for_open_bracket_matches() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament_id = seed_tournament(&ctx.pool, "Offenes Bracket", "bracket", 1).await;
+    let left = seed_team(&ctx.pool, tournament_id, "Links", CAPTAIN_ID).await;
+    let right = seed_team(&ctx.pool, tournament_id, "Rechts", PLAYER_ID).await;
+    let match_id = seed_bracket_match(&ctx.pool, tournament_id, left, right).await;
+    let uri = format!("/api/admin/tournaments/{tournament_id}");
+
+    let (advance, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::POST,
+        &format!("{uri}/advance"),
+        None,
+    )
+    .await;
+    assert_eq!(advance, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("Offen: 1"), "{body}");
+    let (patched, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::PUT,
+        &uri,
+        Some(json!({ "status": "completed" })),
+    )
+    .await;
+    assert_eq!(patched, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("Phasen-Aktionen"), "{body}");
+
+    sqlx::query(
+        "UPDATE turnier.bracket_matches SET status = 'completed', winner_id = $2 WHERE id = $1",
+    )
+    .bind(match_id)
+    .bind(left)
+    .execute(&ctx.pool)
+    .await
+    .expect("finish match");
+    sqlx::query("UPDATE turnier.tournaments SET exclude_from_leaderboard = true WHERE id = $1")
+        .bind(tournament_id)
+        .execute(&ctx.pool)
+        .await
+        .expect("skip leaderboard");
+    let (advance, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::POST,
+        &format!("{uri}/advance"),
+        None,
+    )
+    .await;
+    assert_eq!(advance, StatusCode::OK, "{body}");
+    let status: String = sqlx::query_scalar("SELECT status FROM turnier.tournaments WHERE id = $1")
+        .bind(tournament_id)
+        .fetch_one(&ctx.pool)
+        .await
+        .expect("status");
+    assert_eq!(status, "completed");
+}
+
+#[tokio::test]
+async fn registration_end_before_start_is_rejected() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament_id = seed_tournament(&ctx.pool, "Zeitfenster", "draft", 6).await;
+    let uri = format!("/api/admin/tournaments/{tournament_id}");
+
+    let (inverted, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::PUT,
+        &uri,
+        Some(json!({ "registration_end": "2000-01-01T00:00:00Z" })),
+    )
+    .await;
+    assert_eq!(inverted, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("Anmeldestart"), "{body}");
+
+    let (valid, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::PUT,
+        &uri,
+        Some(json!({
+            "registration_start": "2030-01-01T10:00:00Z",
+            "registration_end": "2030-01-02T10:00:00Z"
+        })),
+    )
+    .await;
+    assert_eq!(valid, StatusCode::OK, "{body}");
+
+    let (created, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::POST,
+        "/api/admin/tournaments",
+        Some(json!({
+            "name": "Verdrehtes Fenster",
+            "registration_start": "2030-01-02T10:00:00Z",
+            "registration_end": "2030-01-01T10:00:00Z"
+        })),
+    )
+    .await;
+    assert_eq!(created, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("Anmeldestart"), "{body}");
+}
+
+#[tokio::test]
+async fn generic_update_never_changes_the_phase() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament_id = seed_tournament(&ctx.pool, "Gruppenphase", "group_phase", 1).await;
+    seed_team(&ctx.pool, tournament_id, "Links", CAPTAIN_ID).await;
+    seed_team(&ctx.pool, tournament_id, "Rechts", PLAYER_ID).await;
+    let uri = format!("/api/admin/tournaments/{tournament_id}");
+
+    for status in ["bracket", "completed", "archived", "draft"] {
+        let (patched, body) = send_json(
+            &ctx.app,
+            Some(&token),
+            Method::PUT,
+            &uri,
+            Some(json!({ "status": status })),
+        )
+        .await;
+        assert_eq!(patched, StatusCode::BAD_REQUEST, "{status}: {body}");
+        assert!(body.to_string().contains("Phasen-Aktionen"), "{body}");
+    }
+    let (same, body) = send_json(
+        &ctx.app,
+        Some(&token),
+        Method::PUT,
+        &uri,
+        Some(json!({ "status": "group_phase", "description": "unverändert" })),
+    )
+    .await;
+    assert_eq!(same, StatusCode::OK, "{body}");
+
+    let (status, bracket_matches): (String, i64) = sqlx::query_as(
+        "SELECT status, (SELECT COUNT(*) FROM turnier.bracket_matches WHERE tournament_id = $1) \
+         FROM turnier.tournaments WHERE id = $1",
+    )
+    .bind(tournament_id)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("state");
+    assert_eq!((status.as_str(), bracket_matches), ("group_phase", 0));
+}
+
+struct DiscordDownResolver;
+
+#[async_trait::async_trait]
+impl turnier_steam::RankResolver for DiscordDownResolver {
+    async fn rank_profile(
+        &self,
+        _discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<turnier_core::RankProfile>> {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn rank_profiles(
+        &self,
+        _discord_ids: &[String],
+    ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
+    {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn cached_rank_profiles(
+        &self,
+        _discord_ids: &[String],
+    ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
+    {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+}
+
+#[tokio::test]
+async fn duel_checkin_opens_while_rank_lookup_is_down() {
+    let ctx = setup().await;
+    let mut state = AppState::build(
+        ctx.pool.clone(),
+        Arc::new(Config {
+            discord_admin_role_ids: "admin-role".to_string(),
+            discord_mod_role_ids: "mod-role".to_string(),
+            backend_allowed_hosts: "localhost".to_string(),
+            ..Config::default()
+        }),
+    )
+    .await
+    .expect("state build");
+    state.rank_resolver = Arc::new(DiscordDownResolver);
+    let app = build_router(state);
+    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let duel = seed_tournament(&ctx.pool, "1v1 bei Discord-Ausfall", "registration", 1).await;
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+        .bind(duel)
+        .execute(&ctx.pool)
+        .await
+        .expect("solo only");
+    seed_balance_signups(&ctx.pool, duel).await;
+
+    let (opened, body) = send_json(
+        &app,
+        Some(&token),
+        Method::POST,
+        &format!("/api/admin/tournaments/{duel}/open-checkin"),
+        None,
+    )
+    .await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
+    let unassigned: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM turnier.tournament_signups WHERE tournament_id = $1 AND team_id IS NULL",
+    )
+    .bind(duel)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("unassigned");
+    assert_eq!(unassigned, 0);
+}
+
+#[tokio::test]
+async fn discord_session_renews_cookie_but_guest_does_not() {
+    let ctx = setup().await;
+    let token = session(&ctx.pool, PLAYER_ID, "Player", &[]).await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role"]).await;
+    let guest = turnier_auth::create_guest_session(&ctx.pool, -9876, "Guest", 7)
+        .await
+        .unwrap();
+    for (token, renewal) in [(&token, true), (&guest, false), (&admin, false)] {
+        let before: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+            "UPDATE turnier.sessions SET expires_at = now() + interval '2 days' WHERE token = $1 RETURNING expires_at",
+        ).bind(turnier_db::bearer::lookup(token)).fetch_one(&ctx.pool).await.unwrap();
+        for expected_cookie in [renewal, false] {
+            let response = ctx
+                .app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/me")
+                        .header(HOST, "localhost")
+                        .header("cookie", format!("session_token={token}"))
+                        .extension(peer())
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let cookie = response.headers().get("set-cookie");
+            assert_eq!(cookie.is_some(), expected_cookie);
+            if let Some(cookie) = cookie {
+                let cookie = cookie.to_str().unwrap();
+                assert!(cookie.contains("HttpOnly"));
+                let age: i64 = cookie
+                    .split("Max-Age=")
+                    .nth(1)
+                    .unwrap()
+                    .split(';')
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!((604_790..=604_800).contains(&age));
+            }
+        }
+        let after: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT expires_at FROM turnier.sessions WHERE token = $1")
+                .bind(turnier_db::bearer::lookup(token))
+                .fetch_one(&ctx.pool)
+                .await
+                .unwrap();
+        if renewal {
+            assert!(after > before + chrono::Duration::days(4));
+        } else {
+            assert_eq!(before, after);
+        }
+    }
+    sqlx::query(
+        "UPDATE turnier.sessions SET expires_at = now() - interval '1 second' WHERE token = $1",
+    )
+    .bind(turnier_db::bearer::lookup(&token))
+    .execute(&ctx.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        send_json(&ctx.app, Some(&token), Method::GET, "/api/me", None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}

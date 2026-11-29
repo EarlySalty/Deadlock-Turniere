@@ -4,7 +4,8 @@
 //! Phasen-Kaskade `_check_and_advance_tournaments`/`_advance_due_tournament`
 //! (Z.198-291).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
 use tokio::sync::watch;
@@ -37,6 +38,7 @@ pub struct Scheduler {
     notifier: DiscordNotifier,
     routine: RoutineSettings,
     settings: turnier_config::SchedulerConfig,
+    held_transitions: Arc<Mutex<HashMap<i64, String>>>,
 }
 
 impl Scheduler {
@@ -53,6 +55,7 @@ impl Scheduler {
             notifier,
             routine: RoutineSettings::from_config(config)?,
             settings: config.scheduler.clone(),
+            held_transitions: Arc::default(),
         })
     }
 
@@ -254,13 +257,15 @@ impl Scheduler {
         )
         .await
         {
-            Ok(_) => {}
+            Ok(_) => self.release_hold(row.id),
             Err(crate::SchedulerError::InvalidTransition(msg)) => {
-                tracing::warn!(
-                    tournament_id = row.id,
-                    next_status = %next_status,
-                    "Scheduler konnte Turnier nicht verschieben: {msg}"
-                );
+                if self.is_new_hold(row.id, &msg) {
+                    tracing::warn!(
+                        tournament_id = row.id,
+                        next_status = %next_status,
+                        "Scheduler konnte Turnier nicht verschieben: {msg}"
+                    );
+                }
                 return false;
             }
             Err(crate::SchedulerError::StartGapConflict(msg)) => {
@@ -309,6 +314,19 @@ impl Scheduler {
 
     /// Sendet nach dem Statuswechsel die passende DM:
     /// `checkin` → an Teilnehmer; `registration` → an alle Profile.
+    fn is_new_hold(&self, tournament_id: i64, message: &str) -> bool {
+        let Ok(mut held) = self.held_transitions.lock() else {
+            return true;
+        };
+        held.insert(tournament_id, message.to_owned()).as_deref() != Some(message)
+    }
+
+    fn release_hold(&self, tournament_id: i64) {
+        if let Ok(mut held) = self.held_transitions.lock() {
+            held.remove(&tournament_id);
+        }
+    }
+
     async fn notify_after_advance(
         &self,
         tournament_id: i64,

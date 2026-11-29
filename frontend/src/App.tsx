@@ -9,6 +9,7 @@ const Tournament = lazy(() => import('@/pages/Tournament'))
 const Login = lazy(() => import('@/pages/Login'))
 const Admin = lazy(() => import('@/pages/Admin'))
 const Hilfe = lazy(() => import('@/pages/Hilfe'))
+const RulesPage = lazy(() => import('@/pages/RulesPage'))
 const Leaderboard = lazy(() => import('@/pages/Leaderboard'))
 const PlayerProfile = lazy(() => import('@/pages/PlayerProfile'))
 const DraftBoard = lazy(() => import('@/pages/DraftBoard'))
@@ -25,6 +26,7 @@ export default function App() {
         <Route path="comp/:code" element={<CompFinder />} />
         <Route path=":id" element={<Tournament />} />
         <Route path="hilfe" element={<Hilfe />} />
+        <Route path="regelwerk" element={<RulesPage />} />
         <Route path="login" element={<Login />} />
         <Route path="rangliste" element={<Leaderboard />} />
         <Route path="spieler/:username" element={<PlayerProfile />} />

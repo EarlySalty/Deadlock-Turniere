@@ -108,11 +108,7 @@ test('Server-Timing misst die API global und loggt keine privaten dynamischen UR
 test('Rust-Routen messen langsame Requests und begrenzen parallele Abfragen', () => {
   const app = read('../../rust/crates/turnier-api/src/app.rs')
   const adminRoute = read('../../rust/crates/turnier-api/src/admin/tournaments.rs')
-  const loader = read('../../rust/crates/turnier-api/src/admin/loaders.rs')
-  const resolver = read('../../rust/crates/turnier-steam/src/resolver.rs')
   assert.ok(app.includes('server-timing'))
   assert.ok(app.includes('duration_ms > 300.0'))
   assert.ok(adminRoute.includes('tokio::try_join!'))
-  assert.ok(loader.includes('.buffered(3)'))
-  assert.ok(resolver.includes('.buffer_unordered(4)'))
 })

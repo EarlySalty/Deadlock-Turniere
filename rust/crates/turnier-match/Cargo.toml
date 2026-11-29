@@ -21,7 +21,7 @@ turnier-discord = { path = "../turnier-discord" }
 turnier-draft = { path = "../turnier-draft" }
 turnier-engine = { path = "../turnier-engine", default-features = false }
 
-sqlx = { workspace = true, features = ["sqlite"] }
+sqlx.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
 chrono.workspace = true

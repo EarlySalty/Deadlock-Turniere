@@ -1,4 +1,6 @@
-import { useState, useRef, useId, type ReactNode } from 'react'
+import { useState, useRef, useId, useEffect, useLayoutEffect, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { rosterTooltipPosition } from '@/lib/rosterTooltipPosition'
 import { Crown, User } from 'lucide-react'
 import type { TeamMemberPublic } from '@/types/tournament'
 import { playerName } from '@/lib/playerName'
@@ -29,6 +31,76 @@ export default function TeamRosterTooltip({
   const [open, setOpen] = useState(false)
   const tooltipId = useId()
   const closeTimer = useRef<number | null>(null)
+  const anchorRef = useRef<HTMLElement>(null)
+  const tooltipRef = useRef<HTMLDivElement>(null)
+  const visible = open && !disabled && members.length > 0
+
+  useEffect(() => () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!visible) return
+    const anchor = anchorRef.current
+    const tooltip = tooltipRef.current
+    if (!anchor || !tooltip) return
+
+    const position = () => {
+      const rect = anchor.getBoundingClientRect()
+      const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight }
+      let left = Math.max(0, rect.left)
+      let right = Math.min(viewport.width, rect.right)
+      let top = Math.max(0, rect.top)
+      let bottom = Math.min(viewport.height, rect.bottom)
+      for (let parent = anchor.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const style = getComputedStyle(parent)
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+          const bounds = parent.getBoundingClientRect()
+          if (style.overflowX !== 'visible') {
+            left = Math.max(left, bounds.left)
+            right = Math.min(right, bounds.right)
+          }
+          if (style.overflowY !== 'visible') {
+            top = Math.max(top, bounds.top)
+            bottom = Math.min(bottom, bounds.bottom)
+          }
+        }
+      }
+      if (right <= left || bottom <= top) {
+        tooltip.style.visibility = 'hidden'
+        return
+      }
+      const size = tooltip.getBoundingClientRect()
+      const naturalHeight = tooltip.scrollHeight + (tooltip.offsetHeight - tooltip.clientHeight)
+      if (size.width <= 0 || naturalHeight <= 0) return
+      const placement = rosterTooltipPosition({ left, right, top, bottom }, { width: size.width, height: naturalHeight }, viewport, align)
+      tooltip.style.left = String(placement.left) + "px"
+      tooltip.style.top = String(placement.top) + "px"
+      tooltip.style.maxHeight = String(placement.maxHeight) + "px"
+      tooltip.style.visibility = 'visible'
+    }
+
+    position()
+    const frame = window.requestAnimationFrame(position)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position)
+    observer?.observe(anchor)
+    observer?.observe(tooltip)
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    window.visualViewport?.addEventListener('resize', position)
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', escape)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+      window.visualViewport?.removeEventListener('resize', position)
+      window.removeEventListener('keydown', escape)
+    }
+  }, [visible, align, members])
 
   if (disabled || members.length === 0) {
     return <>{children}</>
@@ -39,7 +111,7 @@ export default function TeamRosterTooltip({
   const avg = avgRankScore(members)
 
   const show = () => {
-    if (closeTimer.current) {
+    if (closeTimer.current !== null) {
       window.clearTimeout(closeTimer.current)
       closeTimer.current = null
     }
@@ -47,28 +119,39 @@ export default function TeamRosterTooltip({
   }
 
   const hide = () => {
-    closeTimer.current = window.setTimeout(() => setOpen(false), 80)
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null
+      setOpen(false)
+    }, 120)
   }
 
-  const alignClass =
-    align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'
+  const Trigger = block ? 'div' : 'span'
 
   return (
-    <span
-      className={`relative min-w-0 max-w-full ${block ? 'block' : 'inline-block'}`}
-      onMouseEnter={show}
-      onMouseLeave={hide}
-      onFocus={show}
-      onBlur={hide}
-      aria-describedby={open ? tooltipId : undefined}
-    >
-      {children}
+    <>
+      <Trigger
+        ref={(element) => { anchorRef.current = element }}
+        className={`min-w-0 max-w-full cursor-help rounded-sm focus-visible:outline-2 focus-visible:outline-primary ${block ? 'block' : 'inline-block'}`}
+        tabIndex={0}
+        data-roster-trigger
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+        aria-describedby={visible ? tooltipId : undefined}
+      >
+        {children}
+      </Trigger>
 
-      {open && (
-        <span
+      {visible && createPortal(
+        <div
+          ref={tooltipRef}
           id={tooltipId}
           role="tooltip"
-          className={`absolute z-30 mt-2 ${alignClass} top-full w-64 rounded-lg border border-border bg-card p-3 shadow-xl shadow-black/40 text-xs text-foreground`}
+          onMouseEnter={show}
+          onMouseLeave={hide}
+          className="fixed invisible z-[60] w-64 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-[var(--color-panel-solid)] p-3 shadow-xl shadow-black/40 text-xs text-foreground"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
             <span className="min-w-0 truncate font-semibold text-foreground" title={teamName}>{teamName}</span>
@@ -107,8 +190,9 @@ export default function TeamRosterTooltip({
               </li>
             ))}
           </ul>
-        </span>
+        </div>,
+        document.body,
       )}
-    </span>
+    </>
   )
 }

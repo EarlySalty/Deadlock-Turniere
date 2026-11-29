@@ -21,6 +21,7 @@ pub mod event;
 pub mod ids;
 pub mod notifier;
 pub mod paths;
+pub mod rules;
 pub mod tasks;
 
 // Flache Re-Exports der zentralen Typen.

@@ -50,12 +50,15 @@ fn every_required_leaf_rejects_omission_and_every_leaf_rejects_wrong_type() {
         if !matches!(
             label.as_str(),
             "scrim_signup_role_id"
+                | "discord_rules_channel_id"
                 | "scrim_reserve_role_id"
                 | "network.hud_poll_millis"
                 | "network.hud_stall_seconds"
                 | "network.hud_spectate_seconds"
                 | "network.hud_ready_seconds"
+                | "limits.session_absolute_lifetime_days"
                 | "limits.guest_logins_per_hour"
+                | "steam.rank_miss_cache_seconds"
         ) {
             assert!(
                 parse(&missing).is_err(),
@@ -126,6 +129,7 @@ fn pool_cache_limits_and_intervals_reject_out_of_range_values() {
         ("bridge.poll_milliseconds", [0, 60001]),
         ("bridge.stale_task_milliseconds", [0, 3600001]),
         ("steam.rank_cache_seconds", [0, 604801]),
+        ("steam.rank_miss_cache_seconds", [0, 86401]),
         ("steam.subrank_role_cache_seconds", [0, 86401]),
         ("assets.heroes_cache_seconds", [0, 604801]),
         ("assets.heroes_fallback_cache_seconds", [0, 86401]),
@@ -297,5 +301,61 @@ fn observer_director_rejects_nonfinite_scores_and_inconsistent_budgets() {
             toml::Value::Integer(value)
         )
         .is_err());
+    }
+}
+
+#[test]
+fn rules_channel_defaults_for_existing_config_and_validates_explicit_values() {
+    let mut value: toml::Value = toml::from_str(VALID).unwrap();
+    value
+        .as_table_mut()
+        .unwrap()
+        .remove("discord_rules_channel_id");
+    assert_eq!(
+        parse(&value).unwrap().discord_rules_channel_id,
+        Config::default().discord_rules_channel_id
+    );
+    for invalid in [0, -1] {
+        assert!(set("discord_rules_channel_id", toml::Value::Integer(invalid)).is_err());
+    }
+    assert_eq!(
+        set("discord_rules_channel_id", toml::Value::Integer(123))
+            .unwrap()
+            .discord_rules_channel_id,
+        123
+    );
+}
+
+#[test]
+fn session_absolute_lifetime_is_bounded_and_backwards_compatible() {
+    let mut value: toml::Value = toml::from_str(VALID).unwrap();
+    value
+        .get_mut("limits")
+        .unwrap()
+        .as_table_mut()
+        .unwrap()
+        .remove("session_absolute_lifetime_days");
+    assert_eq!(
+        parse(&value).unwrap().limits.session_absolute_lifetime_days,
+        30
+    );
+    for invalid in [-1, 0, 6, 91] {
+        assert!(set(
+            "limits.session_absolute_lifetime_days",
+            toml::Value::Integer(invalid)
+        )
+        .is_err());
+    }
+    for valid in [7, 30, 90] {
+        assert_eq!(
+            set(
+                "limits.session_absolute_lifetime_days",
+                toml::Value::Integer(valid)
+            )
+            .unwrap()
+            .limits
+            .session_absolute_lifetime_days,
+            valid
+        );
     }
 }

@@ -103,6 +103,7 @@ fn state_with_pool_broker_and_signup_role(
         std::time::Duration::from_secs(config.assets.heroes_fallback_cache_seconds),
     ));
     AppState {
+        rules: Arc::new(turnier_discord::rules::RulesCache::from_config(&config)),
         pool,
         config,
         heroes,
@@ -3319,21 +3320,7 @@ async fn turniere_runtime_consumes_result_fetches_and_scrim_reminders() {
         axum::serve(listener, broker).await.expect("broker server");
     });
 
-    let steam_pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("steam bridge");
-    sqlx::query(
-        "CREATE TABLE steam_tasks (\
-             id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, payload TEXT, status TEXT, \
-             result TEXT, error TEXT, created_at INTEGER, updated_at INTEGER, \
-             started_at INTEGER, finished_at INTEGER, attempts INTEGER DEFAULT 0\
-         )",
-    )
-    .execute(&steam_pool)
-    .await
-    .expect("steam task schema");
+    let steam_pool = db.pool().clone();
 
     let mut state =
         state_with_pool_broker_and_signup_role(db.pool().clone(), Some(&broker_url), None);
@@ -3493,7 +3480,7 @@ async fn turniere_runtime_consumes_result_fetches_and_scrim_reminders() {
         ] {
             loop {
                 if let Some(id) = sqlx::query_scalar::<_, i64>(
-                    "SELECT id FROM steam_tasks WHERE status='PENDING'",
+                    "SELECT id FROM steam.steam_tasks WHERE status='PENDING'",
                 )
                 .fetch_optional(&steam_worker_pool)
                 .await
@@ -3501,29 +3488,26 @@ async fn turniere_runtime_consumes_result_fetches_and_scrim_reminders() {
                 {
                     if let Some((winning_team, returned_match_id, deadlock_match_id)) = outcome {
                         sqlx::query(
-                            "UPDATE steam_tasks \
-                                SET status='DONE', result=$2, updated_at=1, finished_at=1 \
+                            "UPDATE steam.steam_tasks \
+                                SET status='DONE', result=$2, updated_at=now(), finished_at=now() \
                               WHERE id=$1",
                         )
                         .bind(id)
-                        .bind(
-                            json!({
-                                "success": true,
-                                "match_id": returned_match_id,
-                                "deadlock_match_id": deadlock_match_id,
-                                "winning_team": winning_team,
-                                "duration_s": 1800
-                            })
-                            .to_string(),
-                        )
+                        .bind(json!({
+                            "success": true,
+                            "match_id": returned_match_id,
+                            "deadlock_match_id": deadlock_match_id,
+                            "winning_team": winning_team,
+                            "duration_s": 1800
+                        }))
                         .execute(&steam_worker_pool)
                         .await
                         .expect("complete steam task");
                     } else {
                         sqlx::query(
-                            "UPDATE steam_tasks \
+                            "UPDATE steam.steam_tasks \
                                 SET status='FAILED', error='Steam nicht erreichbar', \
-                                    updated_at=1, finished_at=1 \
+                                    updated_at=now(), finished_at=now() \
                               WHERE id=$1",
                         )
                         .bind(id)
@@ -3775,21 +3759,7 @@ async fn empty_steam_result_does_not_finish_scrim_match() {
     .await
     .expect("party result fetch seed");
 
-    let steam_pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("steam bridge");
-    sqlx::query(
-        "CREATE TABLE steam_tasks (\
-             id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, payload TEXT, status TEXT, \
-             result TEXT, error TEXT, created_at INTEGER, updated_at INTEGER, \
-             started_at INTEGER, finished_at INTEGER, attempts INTEGER DEFAULT 0\
-         )",
-    )
-    .execute(&steam_pool)
-    .await
-    .expect("steam task schema");
+    let steam_pool = db.pool().clone();
     let mut state = state_with_pool_broker_and_signup_role(db.pool().clone(), None, None);
     state.match_manager = Arc::new(MatchManager::new(
         db.pool().clone(),
@@ -3799,15 +3769,16 @@ async fn empty_steam_result_does_not_finish_scrim_match() {
     ));
     let steam_task = tokio::spawn(async move {
         loop {
-            if let Some(id) =
-                sqlx::query_scalar::<_, i64>("SELECT id FROM steam_tasks WHERE status='PENDING'")
-                    .fetch_optional(&steam_pool)
-                    .await
-                    .expect("pending steam task")
+            if let Some(id) = sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM steam.steam_tasks WHERE status='PENDING'",
+            )
+            .fetch_optional(&steam_pool)
+            .await
+            .expect("pending steam task")
             {
                 sqlx::query(
-                    "UPDATE steam_tasks \
-                        SET status='DONE', result='{}', updated_at=1, finished_at=1 \
+                    "UPDATE steam.steam_tasks \
+                        SET status='DONE', result='{}', updated_at=now(), finished_at=now() \
                       WHERE id=$1",
                 )
                 .bind(id)
@@ -3859,21 +3830,7 @@ async fn cancelled_match_discards_in_flight_steam_result() {
     .await
     .expect("result fetch seed");
 
-    let steam_pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("steam bridge");
-    sqlx::query(
-        "CREATE TABLE steam_tasks (\
-             id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, payload TEXT, status TEXT, \
-             result TEXT, error TEXT, created_at INTEGER, updated_at INTEGER, \
-             started_at INTEGER, finished_at INTEGER, attempts INTEGER DEFAULT 0\
-         )",
-    )
-    .execute(&steam_pool)
-    .await
-    .expect("steam task schema");
+    let steam_pool = db.pool().clone();
     let mut state = state_with_pool_broker_and_signup_role(db.pool().clone(), None, None);
     state.match_manager = Arc::new(MatchManager::new(
         db.pool().clone(),
@@ -3884,11 +3841,12 @@ async fn cancelled_match_discards_in_flight_steam_result() {
     let central_pool = db.pool().clone();
     let steam_task = tokio::spawn(async move {
         loop {
-            if let Some(id) =
-                sqlx::query_scalar::<_, i64>("SELECT id FROM steam_tasks WHERE status='PENDING'")
-                    .fetch_optional(&steam_pool)
-                    .await
-                    .expect("pending steam task")
+            if let Some(id) = sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM steam.steam_tasks WHERE status='PENDING'",
+            )
+            .fetch_optional(&steam_pool)
+            .await
+            .expect("pending steam task")
             {
                 sqlx::query(
                     "UPDATE scrim.matches \
@@ -3899,19 +3857,16 @@ async fn cancelled_match_discards_in_flight_steam_result() {
                 .await
                 .expect("cancel claimed match");
                 sqlx::query(
-                    "UPDATE steam_tasks \
-                        SET status='DONE', result=$2, updated_at=1, finished_at=1 \
+                    "UPDATE steam.steam_tasks \
+                        SET status='DONE', result=$2, updated_at=now(), finished_at=now() \
                       WHERE id=$1",
                 )
                 .bind(id)
-                .bind(
-                    json!({
-                        "success": true,
-                        "match_id": "9007199254741098",
-                        "winning_team": 0
-                    })
-                    .to_string(),
-                )
+                .bind(json!({
+                    "success": true,
+                    "match_id": "9007199254741098",
+                    "winning_team": 0
+                }))
                 .execute(&steam_pool)
                 .await
                 .expect("complete steam task");

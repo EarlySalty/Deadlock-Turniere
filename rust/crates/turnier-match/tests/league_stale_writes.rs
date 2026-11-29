@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use common::{insert_group, insert_group_team, insert_team, insert_tournament, temp_db};
 use serde_json::{json, Value};
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use turnier_config::Config;
 use turnier_db::Pool;
 use turnier_match::league::{
@@ -22,7 +21,7 @@ const NEW_PARTY: &str = "party-new";
 
 struct Fixture {
     pool: Pool,
-    steam: SqlitePool,
+    steam: Pool,
     manager: Arc<MatchManager>,
     tournament_id: i64,
     group_id: i64,
@@ -36,26 +35,6 @@ struct MatchState {
     winner_id: Option<i64>,
     steam_party_id: Option<String>,
     deadlock_match_id: Option<String>,
-}
-
-async fn steam_pool() -> SqlitePool {
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect("sqlite::memory:")
-        .await
-        .expect("steam bridge");
-    sqlx::query(
-        "CREATE TABLE steam_tasks (\
-             id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, payload TEXT, status TEXT, \
-             result TEXT, error TEXT, created_at INTEGER, updated_at INTEGER, \
-             started_at INTEGER, finished_at INTEGER, attempts INTEGER DEFAULT 0)",
-    )
-    .execute(&pool)
-    .await
-    .expect("steam task schema");
-    pool
 }
 
 async fn fixture(pool: &Pool, mode: &str) -> Fixture {
@@ -74,7 +53,7 @@ async fn fixture(pool: &Pool, mode: &str) -> Fixture {
     let b = insert_team(pool, tournament_id, "Team B").await;
     insert_group_team(pool, group_id, a).await;
     insert_group_team(pool, group_id, b).await;
-    let steam = steam_pool().await;
+    let steam = pool.clone();
     let manager = Arc::new(MatchManager::new(
         pool.clone(),
         None,
@@ -165,10 +144,10 @@ impl Fixture {
     }
 }
 
-async fn wait_for_pending_task(steam: &SqlitePool, task_type: &str) -> i64 {
+async fn wait_for_pending_task(steam: &Pool, task_type: &str) -> i64 {
     for _ in 0..3000 {
         let id: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM steam_tasks WHERE type = ? AND status = 'PENDING' ORDER BY id LIMIT 1",
+            "SELECT id FROM steam.steam_tasks WHERE type = $1 AND status = 'PENDING' ORDER BY id LIMIT 1",
         )
         .bind(task_type)
         .fetch_optional(steam)
@@ -183,27 +162,27 @@ async fn wait_for_pending_task(steam: &SqlitePool, task_type: &str) -> i64 {
 }
 
 async fn answer_after<F: Future<Output = ()>>(
-    steam: &SqlitePool,
+    steam: &Pool,
     task_type: &str,
     reply: Value,
     before_reply: F,
 ) {
     let task_id = wait_for_pending_task(steam, task_type).await;
     before_reply.await;
-    sqlx::query("UPDATE steam_tasks SET status = 'DONE', result = ? WHERE id = ?")
-        .bind(reply.to_string())
+    sqlx::query("UPDATE steam.steam_tasks SET status = 'DONE', result = $1 WHERE id = $2")
+        .bind(reply)
         .bind(task_id)
         .execute(steam)
         .await
         .expect("task reply");
 }
 
-async fn answer_start_controls(steam: &SqlitePool) {
+async fn answer_start_controls(steam: &Pool) {
     answer_after(steam, "GC_LOBBY_SET_SPECTATOR", json!({}), async {}).await;
     answer_after(steam, "GC_LOBBY_READY", json!({}), async {}).await;
 }
 
-async fn answer_lobby_leaves(steam: SqlitePool) {
+async fn answer_lobby_leaves(steam: Pool) {
     loop {
         answer_after(&steam, "GC_LOBBY_LEAVE", json!({}), async {}).await;
     }
@@ -498,11 +477,12 @@ async fn late_lobby_reply_leaves_a_completed_match_alone_and_closes_the_lobby() 
     assert_eq!(state.status, "completed");
     assert_eq!(state.steam_party_id, None);
     assert_eq!(state.winner_id, Some(f.b));
-    let leave_payload: String =
-        sqlx::query_scalar("SELECT payload FROM steam_tasks WHERE type = 'GC_LOBBY_LEAVE'")
-            .fetch_one(&f.steam)
-            .await
-            .expect("lobby wird wieder verlassen");
+    let leave_payload: String = sqlx::query_scalar(
+        "SELECT payload::text FROM steam.steam_tasks WHERE type = 'GC_LOBBY_LEAVE'",
+    )
+    .fetch_one(&f.steam)
+    .await
+    .expect("lobby wird wieder verlassen");
     assert!(leave_payload.contains(NEW_PARTY), "{leave_payload}");
 }
 

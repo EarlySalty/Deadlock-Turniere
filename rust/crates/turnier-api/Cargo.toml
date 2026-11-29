@@ -29,7 +29,6 @@ axum-extra.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tokio.workspace = true
-futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
@@ -45,6 +44,7 @@ default = []
 testing = ["turnier-db/testing"]
 
 [dev-dependencies]
+async-trait.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 toml = "0.8"
 

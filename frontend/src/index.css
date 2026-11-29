@@ -128,23 +128,22 @@ h1, h2, h3, h4, .font-display {
   color: var(--color-bg);
 }
 
-/* ── Kachel ───────────────────────────────────────────────────────────────
-   Flache Platte auf schwarzem Grund: etwas hellere Flaeche, goldiger
-   Haarrahmen, Schlagschatten. Mehr nicht; die Tiefe kommt aus dem Kontrast
-   zum Grund, nicht aus Textur.
-   .glass/.glass-card sind die Klassen, die dieses Frontend schon benutzt
-   (Tournament.tsx, CreateTournamentForm); sie tragen dasselbe Material, damit
-   der Look greift, ohne jede Komponente anzufassen. */
-.panel-card,
-.glass-card {
-  position: relative;
-  background-color: var(--color-panel-solid);
-  border: 1px solid var(--color-border);
-  box-shadow: var(--shadow-card-soft);
-}
+@layer components {
+  .panel-card,
+  .glass-card {
+    position: relative;
+    background-color: var(--color-panel-solid);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-card-soft);
+  }
 
-.glass-card {
-  border-radius: 1rem; /* rounded-xl */
+  .panel-card {
+    padding: 1.25rem;
+  }
+
+  .glass-card {
+    border-radius: 1rem;
+  }
 }
 
 .glass {
