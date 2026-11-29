@@ -676,3 +676,52 @@ async fn unrelated_team(pool: &Pool, team_id: i64) -> i64 {
     .expect("unrelated team");
     tournament
 }
+
+#[tokio::test]
+async fn group_stage_match_rows_are_ordered_in_public_and_admin_details() {
+    let app = app().await;
+    let liga = league(&app.pool, 4, "group_stage").await;
+    let ids: Vec<i64> = all_match_ids(&app.pool, &liga)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids.len(), 6);
+    for (index, schedule) in [None, Some(2), Some(1), Some(1), None, Some(0)]
+        .into_iter()
+        .enumerate()
+    {
+        sqlx::query("UPDATE turnier.group_matches SET scheduled_at=$2 WHERE id=$1")
+            .bind(ids[index])
+            .bind(schedule.map(|minutes| plan_start() + Duration::minutes(minutes)))
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let expected = vec![ids[5], ids[2], ids[3], ids[1], ids[0], ids[4]];
+    let (status, public) = app
+        .call(
+            Method::GET,
+            &format!("/api/tournaments/{}/groups", liga.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, admin) = app
+        .call(
+            Method::GET,
+            &format!("/api/admin/tournaments/{}", liga.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for group in [&public[0], &admin["groups"][0]] {
+        let actual: Vec<i64> = group["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|game| game["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}

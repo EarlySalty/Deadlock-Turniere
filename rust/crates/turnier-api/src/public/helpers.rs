@@ -656,7 +656,8 @@ pub async fn load_groups_for_tournament(
             r#"SELECT id, group_id, team1_id, team2_id, winner_id, status,
                     deadlock_match_id, match_duration_s, match_stats,
                     hero_assignments, scheduled_at, played_at
-             FROM turnier."group_matches" WHERE group_id = $1"#,
+             FROM turnier."group_matches" WHERE group_id = $1
+             ORDER BY scheduled_at ASC NULLS LAST, id ASC"#,
         )
         .bind(g.id)
         .fetch_all(pool)

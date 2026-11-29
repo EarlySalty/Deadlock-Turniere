@@ -111,7 +111,8 @@ impl DiscordNotifier {
         self.broker
             .post_internal(
                 path::PUBLISH_TOURNAMENT_PROPOSAL,
-                &json!({ "proposal_id": proposal_id, "channel_id": channel_id }),
+                &json!({ "proposal_id": proposal_id, "channel_id": channel_id,
+                    "idempotency_key": format!("turnier-proposal-publish-{proposal_id}-{channel_id}") }),
             )
             .await
     }

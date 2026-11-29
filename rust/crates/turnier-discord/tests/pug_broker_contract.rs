@@ -370,3 +370,46 @@ async fn tournament_notification_mutations_match_real_broker_contract() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn proposal_publish_uses_stable_effect_key() {
+    use axum::{routing::post, Json, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/internal/master/v1/turnier/proposals/publish",
+            post(|Json(payload): Json<serde_json::Value>| async move { Json(payload) }),
+        );
+        axum::serve(listener, app).await.unwrap();
+    });
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://test@127.0.0.1:9/unused")
+        .unwrap();
+    let notifier = DiscordNotifier::new(
+        BrokerClient::new(&format!("http://{addr}"), "test-only"),
+        pool,
+        &Config::default(),
+    );
+    let first = notifier
+        .request_proposal_publish(42, CHANNEL as i64)
+        .await
+        .unwrap();
+    let second = notifier
+        .request_proposal_publish(42, CHANNEL as i64)
+        .await
+        .unwrap();
+    let other = notifier
+        .request_proposal_publish(43, CHANNEL as i64)
+        .await
+        .unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first["proposal_id"], 42);
+    assert_eq!(first["channel_id"], CHANNEL);
+    assert_eq!(
+        first["idempotency_key"],
+        format!("turnier-proposal-publish-42-{CHANNEL}")
+    );
+    assert_ne!(first["idempotency_key"], other["idempotency_key"]);
+    server.abort();
+}

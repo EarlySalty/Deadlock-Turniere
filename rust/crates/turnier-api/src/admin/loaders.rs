@@ -309,7 +309,8 @@ pub async fn load_groups_for_tournament(pool: &Pool, tournament_id: i64) -> WebR
         let match_rows: Vec<GroupMatchRow> = sqlx::query_as(
             r#"SELECT id, group_id, team1_id, team2_id, winner_id, status, steam_party_id, party_code,
                     deadlock_match_id, match_duration_s, match_stats, hero_assignments, scheduled_at, played_at
-             FROM turnier."group_matches" WHERE group_id = $1"#,
+             FROM turnier."group_matches" WHERE group_id = $1
+             ORDER BY scheduled_at ASC NULLS LAST, id ASC"#,
         )
         .bind(g.id)
         .fetch_all(pool)

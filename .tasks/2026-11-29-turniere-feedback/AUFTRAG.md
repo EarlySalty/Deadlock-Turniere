@@ -42,3 +42,19 @@ Acceptance: 401 clears the authenticated header and protected views, stops authe
 - No production write, push, merge or deploy. Integrator owns gate-review and deployment.
 
 SICHTPRUEFUNG[SP-1]: 62 Aufnahmen | 2 mit Befund (durch Neuaufnahme behoben) | Bilder unter verification/tooltip-final und verification/tooltip-gf | angesehen: alle 60 Tooltip-Ausschnitte in contact-00 bis contact-14 sowie 11-GF-1440-01.png und 11-GF-1440-02.png in tooltip-gf.
+
+## Gate R1 correction plan
+- Session policy (spec): bounded sliding lifetime for ordinary Discord users; fixed original lifetime for admin/mod and guests, reject missing/future creation timestamps, enforce cap even for rows already extended. Missing new config uses default 30; zero/negative, above 90, cap below idle lifetime reject.
+- Documentation (instance): state both privilege and ordinary bounds in KI-A01 and related auth architecture docs.
+- Cache (spec, three duplicate findings): single-flight refresh without holding state lock across I/O; cached readers never wait; cold readers share initial result; timeout/failure preserve last good and retry backoff.
+- Commit hooks (spec, two findings): four named Ursache layers in each message; reword only and prove trees equal.
+- NIT scope: remove sqlite feature, proposal publish key, stable group match ordering; leave remaining NITs as directed.
+- Reword proof: 30c58dfbe4923f52540f898db965018b653b74fc -> 27148364e8cf6be9d9c85867ff72a247ee9dd1c9; both tree d4a873ad5bb0337e5d640df89b064e10927fdffe.
+- Reword proof: 2e1898e719b827a9ab024f2f00ddfa90a4fb84ef -> 1999f95c1dff12c2113c62d7e1c48a0ee1d9fcac; both tree 56e40dc4d197b1c633c8c7ee8f99b897b457c2da.
+
+### Gate R1 correction evidence
+- Session: ordinary Discord users renew below half idle lifetime, capped at created_at plus the validated configurable absolute lifetime; admin/mod and guests never renew. The resolver rejects old/missing/future creation times and guards concurrent expiry writes. Config default 30 days, allowed idle lifetime through 90 days. KI-A01 and architecture updated; docs grep found no other obsolete seven-day session guarantee.
+- Cache: state lock is released before awaiting Discord; one detached refresh per window, immediate last-good return, shared cold initialization, retained last-good on failure and retry backoff. Concurrent slow refresh and cold reads covered.
+- NITs: removed sqlite feature from turnier-match; stable proposal/channel effect key sent (the sibling route currently ignores extra fields and does not call begin_action, so this is a compatible sender contract, not a claim of server-side key deduplication); both group loaders order scheduled time NULLS LAST then ID, tested in public and admin details. Other NITs intentionally unchanged.
+- Verification: full seven-package Rust suite 405 passed; additional focused league_routes, pug_broker_contract and session_db suite 23 passed including the two new NIT regression tests. Final cargo fmt --check and cargo-slot clippy --locked --all-targets --features testing -- -D warnings passed. Two local Clippy attempts reported stale DTO artifacts, despite the fields existing in source and remote tests passing. Refreshing only the unchanged core source mtime forced recompilation; final strict Clippy exit 0. Frontend build, lint, 66 tests passed. git diff --check passed.
+- Self-review: checked all shared resolver callers, expiry/cap/role edges, missing timestamp schema and defensive helper, cache state/notification race and failure path, group loader twins and proposal receiver contract. Seven blocking findings logged to the gate-learning ledger (spec 6, instance 1). No production DB, push, merge or deploy.
