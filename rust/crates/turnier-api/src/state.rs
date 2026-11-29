@@ -35,6 +35,7 @@ pub struct AppState {
     pub rank_resolver: Arc<dyn RankResolver>,
     /// Discord-Notifier für direkte Effekte aus Routen + `advance_tournament_status`.
     pub notifier: Arc<DiscordNotifier>,
+    pub rules: Arc<turnier_discord::rules::RulesCache>,
     /// Erstellungszeitpunkte freier Draft-Lobbys je Client-IP.
     pub draft_lobby_creations: Arc<Mutex<HashMap<IpAddr, Vec<Instant>>>>,
     pub guest_logins: Arc<Mutex<HashMap<IpAddr, Vec<Instant>>>>,
@@ -70,15 +71,7 @@ impl AppState {
         let notifier_for_match = DiscordNotifier::new(broker.clone(), pool.clone(), &config);
         let notifier = DiscordNotifier::new(broker, pool.clone(), &config);
 
-        let bridge = match SteamBridge::with_settings(&config.steam_bridge_db_path, &config.bridge)
-            .await
-        {
-            Ok(bridge) => bridge,
-            Err(err) => {
-                tracing::warn!(error = %err, "Steam-Bridge konnte nicht geöffnet werden; Steam-Tasks deaktiviert");
-                None
-            }
-        };
+        let bridge = Some(SteamBridge::with_settings(pool.clone(), &config.bridge));
 
         let match_manager = Arc::new(MatchManager::new(
             pool.clone(),
@@ -91,6 +84,8 @@ impl AppState {
             Arc::new(turnier_steam::build_resolver(pool.clone(), &config).await?);
         let scrim_lobby = Arc::new(ScrimLobbyClient::from_config(&config));
 
+        let rules = Arc::new(turnier_discord::rules::RulesCache::from_config(&config));
+
         Ok(Self {
             pool,
             config,
@@ -100,6 +95,7 @@ impl AppState {
             match_manager,
             rank_resolver,
             notifier: Arc::new(notifier),
+            rules,
             draft_lobby_creations: Arc::new(Mutex::new(HashMap::new())),
             guest_logins: Arc::new(Mutex::new(HashMap::new())),
             draft_viewers: Arc::new(Mutex::new(HashMap::new())),

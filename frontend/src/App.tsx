@@ -5,6 +5,7 @@ import Tournament from '@/pages/Tournament'
 import Login from '@/pages/Login'
 import Admin from '@/pages/Admin'
 import Hilfe from '@/pages/Hilfe'
+import RulesPage from '@/pages/RulesPage'
 import Leaderboard from '@/pages/Leaderboard'
 import PlayerProfile from '@/pages/PlayerProfile'
 import DraftLobbyNeu from '@/pages/DraftLobbyNeu'
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="comp/:code" element={<CompFinder />} />
         <Route path=":id" element={<Tournament />} />
         <Route path="hilfe" element={<Hilfe />} />
+        <Route path="regelwerk" element={<RulesPage />} />
         <Route path="login" element={<Login />} />
         <Route path="rangliste" element={<Leaderboard />} />
         <Route path="spieler/:username" element={<PlayerProfile />} />

@@ -24,6 +24,7 @@ interface CheckinManagerProps {
   teams: Team[]
   signups: TournamentSignup[]
   league?: boolean
+  onStatusChanged?: (message: string) => void
 }
 
 interface ParticipantRow {
@@ -40,6 +41,7 @@ export default function CheckinManager({
   teams,
   signups,
   league = false,
+  onStatusChanged,
 }: CheckinManagerProps) {
   const { data: adminCheckins, error: checkinsError } = useAdminCheckins(tournamentId)
   const deleteSignup = useDeleteAdminSignup()
@@ -103,6 +105,14 @@ export default function CheckinManager({
   const pendingBuilderChanges = pendingDrafts.here + pendingDrafts.otherTabs
   const bracketFallback = preview !== null && preview.effective_bracket_format !== preview.bracket_format
   const bracketTooSmall = preview !== null && !preview.bracket_startable
+  const openWarnings = preview?.warnings.filter((warning) => !allowedTeams[warning.team_id]).length ?? 0
+  const startBlocker = pendingBuilderChanges > 0
+    ? 'Erst die Änderungen im Team-Builder speichern.'
+    : bracketTooSmall
+      ? 'Zu wenige Teams für das Bracket.'
+      : openWarnings > 0
+        ? `${pluralize(openWarnings, 'unvollständiges Team', 'unvollständige Teams')} noch anhaken oder entfernen.`
+        : ''
 
   const removeParticipant = (row: ParticipantRow) => {
     if (row.signup_id === null) return
@@ -191,13 +201,13 @@ export default function CheckinManager({
       },
       {
         onSuccess: (result) => {
-          setFeedback(
-            league
-              ? 'Check-in abgeschlossen. Der Spielplan steht, du findest ihn unter „Spielplan“.'
-              : result.advanced_to_bracket
-                ? 'Check-in abgeschlossen und Turnier direkt ins Bracket verschoben.'
-                : 'Check-in abgeschlossen und Turnier in die Gruppenphase verschoben.'
-          )
+          const message = league
+            ? 'Check-in abgeschlossen. Der Spielplan steht, du findest ihn unter „Spielplan“.'
+            : result.advanced_to_bracket
+              ? 'Check-in abgeschlossen. Das Turnier läuft, die Matches stehen im Bracket.'
+              : 'Check-in abgeschlossen. Das Turnier läuft in der Gruppenphase.'
+          setFeedback(message)
+          onStatusChanged?.(message)
           closePreview()
         },
       }
@@ -212,66 +222,87 @@ export default function CheckinManager({
       onSuccess: () => {
         setPreview(null)
         setAllowedTeams({})
-        setFeedback('Check-in wurde zurückgesetzt. Das Turnier ist wieder in der Anmeldung.')
+        const message = 'Check-in wurde zurückgesetzt. Das Turnier ist wieder in der Anmeldung.'
+        setFeedback(message)
+        onStatusChanged?.(message)
       },
     })
   }
 
   return (
     <section className="space-y-4">
-      <Card className="p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <ClipboardCheck size={18} className="text-primary" />
-          <h2 className="text-lg font-semibold text-foreground">Check-in verwalten</h2>
-        </div>
-        <p className="text-sm text-muted">
-          Der Check-in endet nicht von selbst. Wenn alle da sind, schließt du ihn hier mit „Check-in abschließen“ ab.
-        </p>
-
-        <div className="grid gap-3 md:grid-cols-3">
-          <div className="rounded-xl border border-border bg-background/60 p-4">
-            <div className="text-sm text-muted">Registriert</div>
-            <div className="mt-1 text-2xl font-semibold text-foreground">
-              {participants.length}
+      <Card>
+        <div className="space-y-6">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck size={18} className="text-primary" />
+              <h2 className="text-lg font-semibold text-foreground">Check-in verwalten</h2>
             </div>
+            <p className="text-sm text-muted">
+              Der Check-in endet nicht von selbst. Wenn alle da sind, schließt du ihn hier mit „Check-in abschließen“ ab.
+            </p>
           </div>
-          <div className="rounded-xl border border-border bg-background/60 p-4">
-            <div className="text-sm text-muted">Eingecheckt</div>
-            <div className="mt-1 text-2xl font-semibold text-green-400">
-              {checkinsKnown ? checkedInCount : '…'}
+
+          <dl className="grid grid-cols-3 gap-3">
+            <div className="rounded-xl border border-border bg-background/60 px-4 py-3">
+              <dt className="text-xs text-muted sm:text-sm">Registriert</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{participants.length}</dd>
             </div>
-          </div>
-          <div className="rounded-xl border border-border bg-background/60 p-4">
-            <div className="text-sm text-muted">Teamgröße</div>
-            <div className="mt-1 text-2xl font-semibold text-foreground">{teamSize}</div>
-          </div>
-        </div>
+            <div className="rounded-xl border border-border bg-background/60 px-4 py-3">
+              <dt className="text-xs text-muted sm:text-sm">Eingecheckt</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-green-400">
+                {checkinsKnown ? checkedInCount : '…'}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-border bg-background/60 px-4 py-3">
+              <dt className="text-xs text-muted sm:text-sm">Teamgröße</dt>
+              <dd className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{teamSize}</dd>
+            </div>
+          </dl>
 
-        {feedback && (
-          <div className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
-            <CheckCircle2 size={16} />
-            <span>{feedback}</span>
-          </div>
-        )}
+          {feedback && (
+            <div className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
+              <CheckCircle2 size={16} />
+              <span>{feedback}</span>
+            </div>
+          )}
 
-        {error && !preview && (
-          <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
-            <AlertCircle size={16} />
-            <span>{error instanceof Error ? error.message : 'Check-in konnte nicht verarbeitet werden'}</span>
-          </div>
-        )}
+          {error && !preview && (
+            <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+              <AlertCircle size={16} />
+              <span>{error instanceof Error ? error.message : 'Check-in konnte nicht verarbeitet werden'}</span>
+            </div>
+          )}
 
-        <div className="flex flex-wrap gap-2">
-          <Button variant="primary" size="sm" disabled={isBusy} onClick={() => runPreview(false)}>
-            {finalizeMutation.isPending ? 'Prüft...' : 'Check-in abschließen & Teams bereinigen'}
-          </Button>
-          <Button variant="danger" size="sm" disabled={isBusy} onClick={handleRevert}>
-            {revertMutation.isPending ? 'Setzt zurück...' : 'Check-in zurücksetzen'}
-          </Button>
+          <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-foreground">Alle da?</p>
+              <p className="text-xs text-muted">Du siehst vorher eine Vorschau, welche Teams bereinigt werden.</p>
+            </div>
+            <Button variant="primary" size="md" className="shrink-0" disabled={isBusy} onClick={() => runPreview(false)}>
+              {finalizeMutation.isPending ? 'Prüft...' : 'Check-in abschließen & Teams bereinigen'}
+            </Button>
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-foreground">Zurück zur Anmeldung</p>
+              <p className="text-xs text-muted">Alle bisherigen Check-ins werden gelöscht.</p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0 border border-red-500/40 text-red-400 hover:bg-red-500/10"
+              disabled={isBusy}
+              onClick={handleRevert}
+            >
+              {revertMutation.isPending ? 'Setzt zurück...' : 'Check-in zurücksetzen'}
+            </Button>
+          </div>
         </div>
       </Card>
 
-      <Card className="p-4 sm:p-6">
+      <Card>
         <div className="mb-4">
           <h3 className="text-base font-semibold text-foreground">Teilnehmerstatus</h3>
           <p className="mt-1 text-sm text-muted">Fehlende Spieler werden zuerst angezeigt.</p>
@@ -351,18 +382,16 @@ export default function CheckinManager({
 
       {preview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-xl border border-border bg-card p-4 shadow-xl sm:p-6">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="checkin-preview-title"
+            className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-xl border border-border bg-card p-4 shadow-xl sm:p-6"
+          >
             <div className="flex items-center gap-2">
               <TriangleAlert size={18} className="text-amber-300" />
-              <h3 className="text-lg font-semibold text-foreground">Check-in Vorschau</h3>
+              <h3 id="checkin-preview-title" className="text-lg font-semibold text-foreground">Check-in Vorschau</h3>
             </div>
-
-            {error && (
-              <div role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
-                <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                <span>{error instanceof Error ? error.message : 'Check-in konnte nicht verarbeitet werden'}</span>
-              </div>
-            )}
 
             {modalFeedback && (
               <div role="status" className="mt-4 flex items-start gap-2 rounded-xl border border-green-500/20 bg-green-500/10 p-4 text-sm text-green-400">
@@ -509,7 +538,17 @@ export default function CheckinManager({
               </div>
             )}
 
-            <div className="mt-6 flex flex-wrap justify-end gap-2">
+            {error && (
+              <div role="alert" className="mt-6 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                <span>{error instanceof Error ? error.message : 'Check-in konnte nicht verarbeitet werden'}</span>
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+              {startBlocker && (
+                <p id="checkin-start-blocker" className="mr-auto text-sm text-amber-200">{startBlocker}</p>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -518,7 +557,13 @@ export default function CheckinManager({
               >
                 Schließen
               </Button>
-              <Button variant="primary" size="sm" disabled={modalBusy || pendingBuilderChanges > 0 || bracketTooSmall} onClick={confirmStart}>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={modalBusy || startBlocker !== ''}
+                aria-describedby={startBlocker ? 'checkin-start-blocker' : undefined}
+                onClick={confirmStart}
+              >
                 {finalizeMutation.isPending ? 'Startet...' : 'Turnier jetzt starten'}
               </Button>
             </div>

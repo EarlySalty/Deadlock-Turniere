@@ -15,9 +15,7 @@ export default function Card({ children, className = '', hoverable = false, onCl
       } ${className}`}
       onClick={onClick}
     >
-      <div className="relative z-10 p-5">
-        {children}
-      </div>
+      {children}
     </div>
   )
 }

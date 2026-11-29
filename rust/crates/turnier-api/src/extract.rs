@@ -5,9 +5,12 @@
 //! <token>`, sonst das Cookie `session_token`. Fehlt das Token oder ist die
 //! Session ungültig/abgelaufen → 401. Mod-/Admin-Gates → 403.
 
+use std::sync::{Arc, Mutex};
+
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
+use axum::http::HeaderValue;
 use axum_extra::extract::cookie::CookieJar;
 
 use turnier_core::UserSession;
@@ -17,6 +20,9 @@ use crate::state::AppState;
 
 /// Name des Session-Cookies (identisch zum Python-Original).
 const SESSION_COOKIE: &str = "session_token";
+
+#[derive(Clone, Default)]
+pub(crate) struct SessionRefresh(pub Arc<Mutex<Option<HeaderValue>>>);
 
 /// Liest das Session-Token: `Authorization: Bearer` hat Vorrang vor dem Cookie.
 fn extract_token(parts: &Parts) -> Option<String> {
@@ -51,7 +57,28 @@ impl FromRequestParts<AppState> for AuthUser {
     ) -> Result<Self, Self::Rejection> {
         let token =
             extract_token(parts).ok_or_else(|| WebError::unauthorized("Nicht authentifiziert"))?;
-        let session = turnier_auth::resolve_session(&state.pool, &token, &state.role_sets).await?;
+        let (session, refreshed) = turnier_auth::resolve_session_with_lifetime(
+            &state.pool,
+            &token,
+            &state.role_sets,
+            state.config.limits.session_lifetime_days,
+            state.config.limits.session_absolute_lifetime_days,
+        )
+        .await?;
+        if let Some(seconds) = refreshed {
+            let jar = CookieJar::from_headers(&parts.headers);
+            if jar
+                .get(SESSION_COOKIE)
+                .is_some_and(|cookie| cookie.value() == token)
+            {
+                if let Some(refresh) = parts.extensions.get::<SessionRefresh>() {
+                    if let Ok(mut slot) = refresh.0.lock() {
+                        *slot = HeaderValue::from_str(&crate::auth::cookie_header(&token, seconds))
+                            .ok();
+                    }
+                }
+            }
+        }
         Ok(AuthUser(session))
     }
 }

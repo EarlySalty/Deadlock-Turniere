@@ -19,6 +19,7 @@ discord_sammelpunkt_channel_id = 1
 discord_team1_voice_channel_id = 1462434609563173019
 discord_team2_voice_channel_id = 1462434639858897017
 discord_tournament_lobby_channel_id = 1412411665713987635
+discord_rules_channel_id = 1565499075682369577
 discord_caster_role_id = 1495154811799077067
 discord_caster_voice_channel_id = 1495155113772450042
 turnier_public_url = "https://deutsche-deadlock-community.de/turnier"
@@ -113,6 +114,7 @@ heroes_fallback_cache_seconds = 60
 [limits]
 # Neue Sessions: 1 bis 30 Tage. Bestehende Ablaufzeiten bleiben unverändert.
 session_lifetime_days = 7
+session_absolute_lifetime_days = 30
 # Grenzen: Upload 16 MiB, gesamte API-Nutzlast 32 MiB, Comp-Nutzlast 1 MiB.
 avatar_bytes = 2097152
 request_body_bytes = 2097152
@@ -146,6 +148,7 @@ main_rank_role_ids = [
   1331458049637875785, 1331458087349129296,
 ]
 rank_cache_seconds = 86400
+rank_miss_cache_seconds = 900
 subrank_role_cache_seconds = 300
 
 [bridge]

@@ -101,7 +101,7 @@ fn session_cookie(token: &str, limits: &turnier_config::LimitsConfig) -> String 
     cookie_header(token, limits.session_lifetime_days * 24 * 60 * 60)
 }
 
-fn cookie_header(value: &str, max_age_seconds: i64) -> String {
+pub(crate) fn cookie_header(value: &str, max_age_seconds: i64) -> String {
     format!(
         "{SESSION_COOKIE}={value}; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age_seconds}; Path=/"
     )

@@ -47,10 +47,13 @@ import BracketView from '@/components/bracket/BracketView'
 import MiniGroupPanel from '@/components/bracket/MiniGroupPanel'
 import AutoLobbyButton from '@/components/admin/AutoLobbyButton'
 import { effectiveBracketFormat } from '@/lib/bracketFormat'
-import { bracketHasResults } from '@/lib/adminWorkflow'
+import { bracketHasResults, isPugTournament } from '@/lib/adminWorkflow'
+import SoloBalancePanel from '@/components/admin/SoloBalancePanel'
+import { useAuth } from '@/hooks/useAuth'
 import {
   Archive,
   CalendarClock,
+  CheckCircle,
   Crosshair,
   FlaskConical,
   Plus,
@@ -70,6 +73,29 @@ const MODE_TABS: { key: AdminMode; label: string; icon: typeof Trophy }[] = [
   { key: 'observer', label: 'Observer', icon: Crosshair },
 ]
 
+type AdminNotice = { tournamentId: number; text: string; writtenAt: number; status: string | null }
+
+function newNotice(tournamentId: number, text: string): AdminNotice {
+  return { tournamentId, text, writtenAt: Date.now(), status: null }
+}
+
+function noticeText(notice: AdminNotice | null, detail: { id: number; status: string } | undefined): string {
+  if (!notice || !detail || notice.tournamentId !== detail.id) return ''
+  return notice.status === null || notice.status === detail.status ? notice.text : ''
+}
+
+function settleNotice(
+  notice: AdminNotice | null,
+  detail: { id: number; status: string } | undefined,
+  detailUpdatedAt: number,
+): AdminNotice | null {
+  if (!notice || !detail || notice.tournamentId !== detail.id) return notice
+  if (notice.status === null) {
+    return detailUpdatedAt > notice.writtenAt ? { ...notice, status: detail.status } : notice
+  }
+  return notice.status === detail.status ? notice : null
+}
+
 export default function Admin() {
   const { data: tournaments, isLoading, isError: tournamentsError, refetch: refetchTournaments } = useAdminTournaments()
   const [adminMode, setAdminMode] = useState<AdminMode>('live')
@@ -80,7 +106,10 @@ export default function Admin() {
   const [createFormKey, setCreateFormKey] = useState(0)
   const [activePhase, setActivePhase] = useState<AdminPhase | null>(null)
   const [finishedLiveId, setFinishedLiveId] = useState<number | null>(null)
-  const [managerNotice, setManagerNotice] = useState<{ tournamentId: number; text: string } | null>(null)
+  const [liveNotice, setLiveNotice] = useState<AdminNotice | null>(null)
+  const { user } = useAuth()
+  const [managerNotice, setManagerNotice] = useState<AdminNotice | null>(null)
+  const [removedNotice, setRemovedNotice] = useState('')
   const deleteMutation = useDeleteTournament()
 
   const liveTournaments = useMemo(
@@ -118,6 +147,7 @@ export default function Admin() {
     isLoading: loadingLiveDetail,
     error: liveDetailError,
     refetch: refetchLiveDetail,
+    dataUpdatedAt: liveDetailUpdatedAt,
   } = useAdminTournament(adminMode === 'live' && liveSelectedId ? liveSelectedId : 0)
 
   const { data: archiveDetail, isLoading: loadingArchiveDetail } = useAdminTournament(
@@ -135,7 +165,15 @@ export default function Admin() {
   const hasBracket = Boolean(liveDetail?.bracket_matches.length)
   const liveLeague = isLeague(liveDetail?.tournament_mode)
 
-  const phaseTournamentId = useRef<number | null>(null)
+  const phaseKey = useRef<string | null>(null)
+  const liveManagerNotice = noticeText(managerNotice, liveDetail)
+  const topNotice =
+    activePhase !== 'setup' && liveManagerNotice ? liveManagerNotice : noticeText(liveNotice, liveDetail)
+
+  const settledLiveNotice = settleNotice(liveNotice, liveDetail, liveDetailUpdatedAt)
+  if (settledLiveNotice !== liveNotice) setLiveNotice(settledLiveNotice)
+  const settledManagerNotice = settleNotice(managerNotice, liveDetail, liveDetailUpdatedAt)
+  if (settledManagerNotice !== managerNotice) setManagerNotice(settledManagerNotice)
 
   useEffect(() => {
     if (!liveDetail) {
@@ -143,8 +181,9 @@ export default function Admin() {
       setActivePhase(null)
       return
     }
-    const switched = phaseTournamentId.current !== liveDetail.id
-    phaseTournamentId.current = liveDetail.id
+    const key = `${liveDetail.id}:${liveDetail.status}`
+    const switched = phaseKey.current !== key
+    phaseKey.current = key
     setActivePhase((current) => {
       const fallback = defaultPhaseFor(liveDetail.status, hasGroups, hasBracket)
       return switched ? fallback : current ?? fallback
@@ -191,10 +230,11 @@ export default function Admin() {
     ? ['bracket', 'completed', 'archived'].includes(liveDetail.status)
     : false
   const allowResultReset = liveDetail?.status === 'bracket'
-  const currentBracketMatchId =
-    liveDetail?.bracket_matches.find(
+  const openBracketMatches =
+    liveDetail?.bracket_matches.filter(
       (m) => !['completed', 'forfeit', 'cancelled'].includes(m.status),
-    )?.id ?? null
+    ) ?? []
+  const currentBracketMatchId = openBracketMatches[0]?.id ?? null
 
   const handleDeleteArchived = (id: number, name: string) => {
     if (!window.confirm(`Turnier "${name}" endgültig löschen?`)) return
@@ -207,11 +247,13 @@ export default function Admin() {
     setCreateFormKey((key) => key + 1)
     setShowCreateForm(true)
     setAdminMode('live')
+    setRemovedNotice('')
   }
 
   const handleSelectLive = (id: number) => {
     setSelectedLiveId(id)
     setShowCreateForm(false)
+    setRemovedNotice('')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -242,7 +284,10 @@ export default function Admin() {
               key={tab.key}
               role="tab"
               aria-selected={isActive}
-              onClick={() => setAdminMode(tab.key)}
+              onClick={() => {
+                setAdminMode(tab.key)
+                setRemovedNotice('')
+              }}
               className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
                 isActive
                   ? 'border-primary text-primary'
@@ -264,8 +309,8 @@ export default function Admin() {
       </div>
 
       {adminMode === 'live' && (
-        <div className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[260px_minmax(0,1fr)]">
-          <aside className="xl:sticky xl:top-20 xl:self-start xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <aside className="lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <TournamentSidebar
               tournaments={liveTournaments}
               selectedId={liveSelectedId}
@@ -276,6 +321,15 @@ export default function Admin() {
           </aside>
 
           <main className="min-w-0 space-y-6">
+            {removedNotice && !showCreateForm && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400"
+              >
+                <CheckCircle size={16} className="shrink-0" />
+                <span>{removedNotice}</span>
+              </div>
+            )}
             {showCreateForm ? (
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -291,19 +345,32 @@ export default function Admin() {
                     Abbrechen
                   </button>
                 </div>
-                <CreateTournamentForm key={createFormKey} template={createTemplate ?? undefined} />
+                <CreateTournamentForm
+                  key={createFormKey}
+                  template={createTemplate ?? undefined}
+                  onCreated={(created) => {
+                    handleSelectLive(created.id)
+                    setManagerNotice(null)
+                    setLiveNotice(
+                      newNotice(
+                        created.id,
+                        `Turnier „${created.name}“ angelegt. Als Nächstes Termine und Regeln prüfen und die Anmeldung starten.`,
+                      ),
+                    )
+                  }}
+                />
               </section>
             ) : loadingLiveDetail && liveSelectedId ? (
               <LoadingSpinner />
             ) : liveDetail && activePhase ? (
               <>
-                {liveDetail.id === finishedLiveId && liveDetail.status === 'completed' && (
+                {topNotice && (
                   <div
                     role="status"
                     className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400"
                   >
-                    <Trophy size={16} />
-                    <span>Turnier abgeschlossen. Ergebnisse und Platzierungen sind gespeichert.</span>
+                    <Trophy size={16} className="shrink-0" />
+                    <span>{topNotice}</span>
                   </div>
                 )}
                 {selectedSummary && <TournamentSummaryCard tournament={selectedSummary} />}
@@ -311,6 +378,7 @@ export default function Admin() {
                   tournament={liveDetail}
                   hasGroups={hasGroups}
                   hasBracket={hasBracket}
+                  activePhase={activePhase}
                   onNavigate={setActivePhase}
                 />
                 <AdminPhaseNav
@@ -337,9 +405,24 @@ export default function Admin() {
                         matchCount={matchCount}
                         canChangeTournamentMode={canChangeTournamentMode}
                         bracketHasResults={bracketHasResults(liveDetail)}
-                        onFinished={() => setFinishedLiveId(liveDetail.id)}
-                        successMessage={managerNotice?.tournamentId === liveDetail.id ? managerNotice.text : ''}
-                        onSuccessMessage={(text) => setManagerNotice({ tournamentId: liveDetail.id, text })}
+                        openBracketMatches={openBracketMatches.length}
+                        onFinished={() => {
+                          setFinishedLiveId(liveDetail.id)
+                          setLiveNotice(
+                            newNotice(liveDetail.id, 'Turnier abgeschlossen. Ergebnisse und Platzierungen sind gespeichert.'),
+                          )
+                        }}
+                        onRemoved={(notice) => {
+                          setLiveNotice(null)
+                          setManagerNotice(null)
+                          setFinishedLiveId(null)
+                          setRemovedNotice(notice)
+                        }}
+                        successMessage={liveManagerNotice}
+                        onSuccessMessage={(text) => {
+                          setLiveNotice(null)
+                          setManagerNotice(newNotice(liveDetail.id, text))
+                        }}
                       />
                     )}
 
@@ -391,12 +474,30 @@ export default function Admin() {
 
                     {activePhase === 'checkin' && liveDetail.status === 'checkin' && (
                       <ParticipantMarksContext.Provider value={participantMarks}>
+                        {isPugTournament(liveDetail) && liveDetail.team_size > 1 && user?.is_admin && (
+                          <SoloBalancePanel
+                            key={liveDetail.id}
+                            tournamentId={liveDetail.id}
+                            teamSize={liveDetail.team_size}
+                            signupCount={liveDetail.signups.length}
+                            teams={liveDetail.teams}
+                          />
+                        )}
+                        {isPugTournament(liveDetail) && liveDetail.team_size > 1 && !user?.is_admin && (
+                          <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted">
+                            „Teams ausgleichen“ darf nur ein Admin. Du kannst die Teams selbst im Team-Builder unter „Teilnehmer“ bauen und danach das Turnier starten.
+                          </p>
+                        )}
                         <CheckinManager
                           tournamentId={liveDetail.id}
                           teamSize={liveDetail.team_size}
                           teams={liveDetail.teams}
                           signups={liveDetail.signups}
                           league={liveLeague}
+                          onStatusChanged={(text) => {
+                            setManagerNotice(null)
+                            setLiveNotice(newNotice(liveDetail.id, text))
+                          }}
                         />
                       </ParticipantMarksContext.Provider>
                     )}
@@ -434,7 +535,7 @@ export default function Admin() {
                             nachtragen.
                           </p>
                         </header>
-                        <GroupStandings groups={liveDetail.groups} teams={liveDetail.teams} admin />
+                        <GroupStandings groups={liveDetail.groups} teams={liveDetail.teams} qualifiersPerGroup={liveDetail.qualifiers_per_group} admin />
                         <GroupMatchAdminPanel
                           tournamentId={liveDetail.id}
                           groups={liveDetail.groups}

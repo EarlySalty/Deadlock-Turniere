@@ -3,6 +3,7 @@ import { GitBranch, Users2 } from 'lucide-react'
 import { useMemo } from 'react'
 import Card from '@/components/ui/Card'
 import BracketMatch from './BracketMatch'
+import TeamRosterTooltip from '@/components/ui/TeamRosterTooltip'
 import { bracketStageLabel } from '@/lib/bracketStage'
 import { teamNameById } from '@/lib/teamName'
 import type { BracketFormat, BracketMatch as BracketMatchType, BracketMiniGroup, TeamPublic } from '@/types/tournament'
@@ -88,8 +89,10 @@ function MiniGroupNode({ group, teams }: { group: BracketMiniGroup; teams: TeamP
       </div>
       <ul className="divide-y divide-border">
         {group.team_ids.map((teamId) => (
-          <li key={teamId} className="truncate px-3 py-2 text-sm text-foreground">
-            {teamNameById(teams, teamId)}
+          <li key={teamId}>
+            <TeamRosterTooltip teamName={teamNameById(teams, teamId)} members={teams.find((team) => team.id === teamId)?.members ?? []} align="left" block>
+              <div className="truncate px-3 py-2 text-sm text-foreground">{teamNameById(teams, teamId)}</div>
+            </TeamRosterTooltip>
           </li>
         ))}
       </ul>

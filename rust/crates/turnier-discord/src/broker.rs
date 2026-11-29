@@ -177,7 +177,13 @@ fn detail_from_body(body_text: &str) -> Option<String> {
     {
         return ["error", "detail"]
             .iter()
-            .filter_map(|key| map.get(*key).and_then(|v| v.as_str()))
+            .filter_map(|key| {
+                map.get(*key).and_then(|value| {
+                    value
+                        .as_str()
+                        .or_else(|| value.get("message").and_then(|message| message.as_str()))
+                })
+            })
             .map(str::trim)
             .find(|s| !s.is_empty())
             .map(str::to_string);
@@ -224,6 +230,18 @@ mod tests {
         assert_eq!(
             http_error_detail(r#"{"error":" ","detail":"b"}"#, DEFAULT_DETAIL, 500),
             "b"
+        );
+    }
+
+    #[test]
+    fn broker_error_envelope_preserves_reason() {
+        assert_eq!(
+            http_error_detail(
+                r#"{"ok":false,"error":{"code":"bad_request","message":"idempotency_key is required"}}"#,
+                DEFAULT_DETAIL,
+                400
+            ),
+            "idempotency_key is required"
         );
     }
 

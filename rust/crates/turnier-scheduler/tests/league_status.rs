@@ -10,7 +10,6 @@ use common::{
     insert_team_member, insert_tournament, test_config, tournament_status,
 };
 use sqlx::postgres::PgConnection;
-use sqlx::sqlite::SqlitePoolOptions;
 use turnier_core::{TournamentMode, TournamentStatus};
 use turnier_engine::recalculate_player_points_in_tx;
 use turnier_match::league::write_league_manual_result_in_tx;
@@ -318,22 +317,7 @@ async fn result_reply_after_the_league_finished_changes_nothing() {
         let team = insert_team(&pool, id, &format!("Team {index}"), CAPTAIN + index).await;
         insert_team_member(&pool, team, CAPTAIN + index).await;
     }
-    let steam = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect("sqlite::memory:")
-        .await
-        .expect("steam bridge");
-    sqlx::query(
-        "CREATE TABLE steam_tasks (\
-             id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, payload TEXT, status TEXT, \
-             result TEXT, error TEXT, created_at INTEGER, updated_at INTEGER, \
-             started_at INTEGER, finished_at INTEGER, attempts INTEGER DEFAULT 0)",
-    )
-    .execute(&steam)
-    .await
-    .expect("steam task schema");
+    let steam = pool.clone();
     let matchmgr = Arc::new(MatchManager::new(
         pool.clone(),
         None,
@@ -356,7 +340,7 @@ async fn result_reply_after_the_league_finished_changes_nothing() {
     let correct_and_finish = async {
         let task_id = loop {
             let task: Option<i64> = sqlx::query_scalar(
-                "SELECT id FROM steam_tasks WHERE type = 'GC_GET_MATCH_RESULT' \
+                "SELECT id FROM steam.steam_tasks WHERE type = 'GC_GET_MATCH_RESULT' \
                  AND status = 'PENDING'",
             )
             .fetch_optional(&steam)
@@ -385,8 +369,8 @@ async fn result_reply_after_the_league_finished_changes_nothing() {
         .await
         .expect("finish");
         let after_finish = standings_and_points(&pool, group_id).await;
-        sqlx::query("UPDATE steam_tasks SET status = 'DONE', result = ? WHERE id = ?")
-            .bind(serde_json::json!({ "winner_id": team1 }).to_string())
+        sqlx::query("UPDATE steam.steam_tasks SET status = 'DONE', result = $1 WHERE id = $2")
+            .bind(serde_json::json!({ "winner_id": team1 }))
             .bind(task_id)
             .execute(&steam)
             .await

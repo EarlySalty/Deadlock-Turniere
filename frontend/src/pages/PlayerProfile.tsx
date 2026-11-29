@@ -24,7 +24,7 @@ export default function PlayerProfile() {
   const isOwnProfile = isLoggedIn && (!urlUsername || user?.discord_name === urlUsername)
 
   const { data: profile, isLoading, isError } = usePlayerProfile(username ?? '')
-  const { data: myProfile } = useMyProfile()
+  const { data: myProfile } = useMyProfile(isOwnProfile)
   const updateProfile = useUpdateMyProfile()
   const revokeConsent = useRevokeConsent()
 

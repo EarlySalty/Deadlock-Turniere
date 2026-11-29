@@ -111,7 +111,8 @@ impl DiscordNotifier {
         self.broker
             .post_internal(
                 path::PUBLISH_TOURNAMENT_PROPOSAL,
-                &json!({ "proposal_id": proposal_id, "channel_id": channel_id }),
+                &json!({ "proposal_id": proposal_id, "channel_id": channel_id,
+                    "idempotency_key": format!("turnier-proposal-publish-{proposal_id}-{channel_id}") }),
             )
             .await
     }
@@ -186,6 +187,7 @@ impl DiscordNotifier {
             "name": crate::channel_name::build_match_channel_name(team1_name, team2_name),
             "category_id": self.match_channel_category_id,
             "topic": format!("Match {match_id}: {team1_name} vs {team2_name}"),
+            "idempotency_key": format!("turnier-create-channel-{task_id}"),
         });
 
         match self.create_channel_inner(&payload).await {
@@ -212,6 +214,8 @@ impl DiscordNotifier {
             .post_internal(path::CREATE_CHANNEL, payload)
             .await?;
         let channel_id = result
+            .get("result")
+            .unwrap_or(&result)
             .get("channel_id")
             .and_then(value_to_id_string)
             .unwrap_or_default();
@@ -251,7 +255,7 @@ impl DiscordNotifier {
         .map_err(map_db_err)?;
 
         let outcome = self
-            .send_match_lobby_info_inner(channel_id, party_code, &participant_ids)
+            .send_match_lobby_info_inner(channel_id, party_code, &participant_ids, task_id)
             .await;
         match outcome {
             Ok(result) => {
@@ -270,6 +274,7 @@ impl DiscordNotifier {
         channel_id: &str,
         party_code: &str,
         participant_ids: &[String],
+        task_id: i64,
     ) -> BrokerResult<Value> {
         let channel = require_snowflake(channel_id)?;
         let mention_line = mentions(participant_ids);
@@ -286,6 +291,7 @@ impl DiscordNotifier {
             "content": option_str(&mention_line),
             "embed": embed,
             "allowed_user_ids": allowed,
+            "idempotency_key": format!("turnier-match-info-{task_id}"),
         });
         self.broker
             .post_internal(path::SEND_RICH_MESSAGE, &payload)
@@ -302,7 +308,7 @@ impl DiscordNotifier {
         .await
         .map_err(map_db_err)?;
 
-        match self.delete_match_channel_inner(channel_id).await {
+        match self.delete_match_channel_inner(channel_id, task_id).await {
             Ok(result) => {
                 let _ = tasks::mark_done(&self.pool, task_id, Some(&result)).await;
                 Ok(result)
@@ -314,9 +320,13 @@ impl DiscordNotifier {
         }
     }
 
-    async fn delete_match_channel_inner(&self, channel_id: &str) -> BrokerResult<Value> {
+    async fn delete_match_channel_inner(
+        &self,
+        channel_id: &str,
+        task_id: i64,
+    ) -> BrokerResult<Value> {
         let channel = require_snowflake(channel_id)?;
-        let payload = json!({ "channel_id": channel });
+        let payload = json!({ "channel_id": channel, "idempotency_key": format!("turnier-delete-channel-{task_id}") });
         self.broker
             .post_internal(path::DELETE_CHANNEL, &payload)
             .await
@@ -395,7 +405,10 @@ impl DiscordNotifier {
             .await
             .map_err(map_db_err)?;
 
-            match self.send_dm_inner(discord_id, message).await {
+            match self
+                .send_dm_inner(discord_id, message, &format!("turnier-dm-{task_id}"))
+                .await
+            {
                 Ok(result) => {
                     let _ = tasks::mark_done(&self.pool, task_id, Some(&result)).await;
                     summary.sent.push(discord_id.clone());
@@ -413,9 +426,14 @@ impl DiscordNotifier {
     /// Sendet eine einzelne DM. Ungültige `discord_id` → Fehler statt Panic
     /// (im Original warf `int(discord_id)`; hier in die `failed`-Bucket
     /// geroutet, da der Aufrufer pro ID fängt).
-    async fn send_dm_inner(&self, discord_id: &str, message: &str) -> BrokerResult<Value> {
+    async fn send_dm_inner(
+        &self,
+        discord_id: &str,
+        message: &str,
+        key: &str,
+    ) -> BrokerResult<Value> {
         let user_id = require_snowflake(discord_id)?;
-        let payload = json!({ "user_id": user_id, "content": message });
+        let payload = json!({ "user_id": user_id, "content": message, "idempotency_key": key });
         self.broker
             .post_internal(path::SEND_MESSAGE, &payload)
             .await
@@ -527,7 +545,8 @@ impl DiscordNotifier {
                     .clone()
                     .unwrap_or_else(|| format!("#{channel_id}"))
             );
-            match self.send_dm_inner(discord_id, &content).await {
+            let key = idempotency_key(&format!("turnier-caster-{match_id}-{discord_id}"));
+            match self.send_dm_inner(discord_id, &content, &key).await {
                 Ok(_) => summary.sent.push(discord_id.clone()),
                 Err(err) => summary
                     .failed
@@ -545,6 +564,7 @@ impl DiscordNotifier {
                 "content": mentions(&dm_ids),
                 "embed": embed,
                 "allowed_user_ids": parse_all(&dm_ids),
+                "idempotency_key": idempotency_key(&format!("turnier-caster-channel-{match_id}")),
             });
             let _: Value = self
                 .broker
@@ -925,6 +945,8 @@ fn require_snowflake(value: &str) -> BrokerResult<u64> {
 /// Liest `result["members"]` als Liste, sonst leere Liste.
 fn members_list(result: &Value) -> Vec<Value> {
     result
+        .get("result")
+        .unwrap_or(result)
         .get("members")
         .and_then(|m| m.as_array())
         .cloned()

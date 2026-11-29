@@ -302,6 +302,8 @@ pub struct AdminTournamentSummary {
     pub player_count: i64,
     pub signup_count: i64,
     pub open_signup_count: i64,
+    pub pending_report_count: i64,
+    pub next_match_at: Option<String>,
 }
 
 /// Anmeldung eines Spielers zu einem Turnier (volle Sicht inkl. `discord_id`).
@@ -337,6 +339,7 @@ pub struct TournamentDetail {
     pub tournament: Tournament,
     pub teams: Vec<Team>,
     pub groups: Vec<Group>,
+    pub qualifiers_per_group: usize,
     pub bracket_matches: Vec<BracketMatch>,
     pub mini_groups: Vec<BracketMiniGroup>,
     pub signups: Vec<TournamentSignup>,
@@ -380,6 +383,7 @@ pub struct TournamentDetailPublic {
     pub is_test: bool,
     pub teams: Vec<TeamPublic>,
     pub groups: Vec<PublicGroup>,
+    pub qualifiers_per_group: usize,
     pub bracket_matches: Vec<PublicBracketMatch>,
     pub mini_groups: Vec<BracketMiniGroup>,
     pub signups: Vec<TournamentSignupPublic>,

@@ -80,6 +80,12 @@ export class ApiError extends Error {
   }
 }
 
+export class AuthRequiredError extends ApiError {
+  constructor() {
+    super(401, 'Deine Anmeldung ist abgelaufen. Bitte melde dich neu an.')
+  }
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
@@ -87,7 +93,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
   })
   if (res.status === 401) {
-    throw new ApiError(401, 'Nicht authentifiziert')
+    throw new AuthRequiredError()
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
@@ -107,6 +113,15 @@ export const loginGuest = (name: string) =>
   })
 
 // Tournaments (public)
+export interface RulesResponse {
+  markdown: string | null
+  fetched_at: string | null
+  stale: boolean
+  discord_url: string
+}
+
+export const fetchRules = () => request<RulesResponse>('/rules')
+
 export const fetchTournaments = () => request<Tournament[]>('/tournaments')
 export const fetchTournament = (id: number) => request<TournamentDetailPublic>(`/tournaments/${id}`)
 export const fetchMyTournamentStatus = (id: number) => request<MyTournamentStatus>(`/tournaments/${id}/me`)
@@ -609,7 +624,7 @@ export const uploadProfileAvatar = async (file: File): Promise<UserProfile> => {
     credentials: 'include',
     body: formData,
   })
-  if (res.status === 401) throw new ApiError(401, 'Nicht authentifiziert')
+  if (res.status === 401) throw new AuthRequiredError()
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new ApiError(res.status, body.detail || 'Upload fehlgeschlagen')

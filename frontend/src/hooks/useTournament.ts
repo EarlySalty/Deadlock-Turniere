@@ -932,10 +932,11 @@ export function useRejectApplication(tournamentId: number) {
   })
 }
 
-export function useConsent() {
+export function useConsent(enabled = true) {
   return useQuery({
     queryKey: ['consent'],
     queryFn: fetchConsent,
+    enabled,
     retry: false,
   })
 }
@@ -960,10 +961,11 @@ export function useRevokeConsent() {
   })
 }
 
-export function useMyProfile() {
+export function useMyProfile(enabled = true) {
   return useQuery({
     queryKey: ['profile', 'me'],
     queryFn: fetchMyProfile,
+    enabled,
     retry: false,
   })
 }

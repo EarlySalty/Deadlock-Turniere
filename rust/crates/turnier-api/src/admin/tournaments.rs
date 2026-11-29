@@ -12,14 +12,14 @@ use serde_json::{json, Value};
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use turnier_core::{
-    AdminTournamentSummary, LobbySettingsPreset, Patch, Tournament, TournamentCreate,
+    AdminTournamentSummary, InviteMode, LobbySettingsPreset, Patch, Tournament, TournamentCreate,
     TournamentDetail, TournamentMode, TournamentStatus, TournamentUpdate,
 };
 use turnier_engine::league::DEFAULT_SLOT_MINUTES;
 use turnier_engine::{
-    generate_bracket_in_tx, initial_tournament_mode, league_slot_minutes_in_tx,
-    reschedule_league_plan_in_tx, valid_next_statuses, valid_next_statuses_for_mode,
-    PROVISIONAL_AUTO_MODE,
+    assign_random_teams_with_profiles, generate_bracket_in_tx, initial_tournament_mode,
+    league_slot_minutes_in_tx, reschedule_league_plan_in_tx, unassigned_signup_discord_ids,
+    valid_next_statuses, valid_next_statuses_for_mode, NoShuffle, PROVISIONAL_AUTO_MODE,
 };
 
 use crate::db;
@@ -94,6 +94,9 @@ async fn get_tournament(
     let guest_ids = guest_participant_ids(&teams, &signups);
     let checked_in_ids = load_checked_in_ids(&state.pool, tournament_id).await?;
     Ok(Json(TournamentDetail {
+        qualifiers_per_group: crate::public::helpers::qualifiers_per_group(
+            tournament.tournament_mode,
+        ),
         tournament,
         teams,
         groups,
@@ -265,6 +268,7 @@ async fn create_tournament(
     .bind(body.bench_slots)
     .fetch_one(&mut *tx)
     .await?;
+    ensure_registration_window(&mut tx, tournament_id).await?;
     turnier_scheduler::ensure_start_gap(&mut tx, tournament_id).await?;
 
     audit(
@@ -328,39 +332,11 @@ async fn update_tournament(
     let current_status: TournamentStatus = existing.try_get("status")?;
     let existing_mode: TournamentMode = existing.try_get("tournament_mode")?;
 
-    if let Some(new_status) = body.status {
-        if new_status != current_status {
-            let allowed = next_statuses_for_stored_mode(current_status, existing_mode);
-            if !allowed.contains(&new_status) {
-                let allowed_text = if allowed.is_empty() {
-                    "keine".to_string()
-                } else {
-                    allowed
-                        .iter()
-                        .map(|status| status.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                return Err(WebError::bad_request(format!(
-                    "Ungültiger Status-Übergang: {current_status} -> {new_status}. Erlaubt: {allowed_text}"
-                )));
-            }
-            if current_status == TournamentStatus::Registration
-                && new_status == TournamentStatus::Checkin
-            {
-                return Err(WebError::bad_request(
-                    "Check-in bitte über den dedizierten Endpoint öffnen",
-                ));
-            }
-            turnier_scheduler::ensure_not_leaving_checkin(current_status, new_status)
-                .map_err(scheduler_error)?;
-            if existing_mode == TournamentMode::League && new_status == TournamentStatus::Completed
-            {
-                return Err(WebError::bad_request(
-                    "Bitte über Turnier abschließen beenden, damit die Tabelle gewertet wird",
-                ));
-            }
-        }
+    if body
+        .status
+        .is_some_and(|new_status| new_status != current_status)
+    {
+        return Err(WebError::bad_request(STATUS_PATCH_ERROR));
     }
 
     // Update-Felder einsammeln (nur gesetzte). Spaltennamen kommen
@@ -383,13 +359,6 @@ async fn update_tournament(
         Patch::Missing => {}
         Patch::Null => push_typed!("description", Value::Null, PatchBind::Text(None)),
         Patch::Value(v) => push_typed!("description", json!(v), PatchBind::Text(Some(v.clone()))),
-    }
-    if let Some(v) = body.status {
-        push_typed!(
-            "status",
-            json!(v.as_str()),
-            PatchBind::Text(Some(v.as_str().to_string()))
-        );
     }
     if let Some(v) = body.team_size {
         push_typed!("team_size", json!(v), PatchBind::I64(Some(v)));
@@ -629,6 +598,11 @@ async fn update_tournament(
     builder.push("updated_at = now() WHERE id = ");
     builder.push_bind(tournament_id);
     builder.build().execute(&mut *tx).await?;
+    if !matches!(body.registration_start, Patch::Missing)
+        || !matches!(body.registration_end, Patch::Missing)
+    {
+        ensure_registration_window(&mut tx, tournament_id).await?;
+    }
 
     let rebuild_bracket_only =
         current_status == TournamentStatus::GroupPhase && mode_changed_to_bracket_only;
@@ -648,9 +622,7 @@ async fn update_tournament(
         shift_league_plan_to_stored_start(&mut tx, tournament_id).await?;
     }
     turnier_scheduler::ensure_start_gap(&mut tx, tournament_id).await?;
-    if current_status == TournamentStatus::Completed
-        || body.status == Some(TournamentStatus::Completed)
-    {
+    if current_status == TournamentStatus::Completed {
         turnier_engine::recalculate_player_points_in_tx(&mut tx, tournament_id).await?;
     }
 
@@ -664,6 +636,28 @@ async fn update_tournament(
     tx.commit().await?;
 
     Ok(Json(load_tournament_dto(&state.pool, tournament_id).await?))
+}
+
+const STATUS_PATCH_ERROR: &str = "Die Phase lässt sich hier nicht ändern. Bitte die Phasen-Aktionen der Turnierverwaltung nutzen, damit Check-in, Gruppen, Bracket und Wertung korrekt entstehen.";
+
+const REGISTRATION_WINDOW_ERROR: &str =
+    "Der Turnier-Start (Anmeldeschluss) darf nicht vor dem Anmeldestart liegen.";
+
+async fn ensure_registration_window(
+    conn: &mut sqlx::PgConnection,
+    tournament_id: i64,
+) -> WebResult<()> {
+    let inverted: bool = sqlx::query_scalar(
+        r#"SELECT COALESCE(registration_end < registration_start, false)
+           FROM turnier."tournaments" WHERE id = $1"#,
+    )
+    .bind(tournament_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if inverted {
+        return Err(WebError::bad_request(REGISTRATION_WINDOW_ERROR));
+    }
+    Ok(())
 }
 
 fn jsonb(value: String) -> WebResult<Value> {
@@ -757,15 +751,19 @@ async fn open_checkin(
                 "Check-in kann nur aus der Anmeldung geöffnet werden",
             ));
         }
-        let count: i64 =
-            sqlx::query_scalar(r#"SELECT COUNT(*) FROM turnier."teams" WHERE tournament_id = $1"#)
-                .bind(tournament_id)
-                .fetch_one(&state.pool)
-                .await?;
-        if count == 0 {
-            return Err(WebError::bad_request(
-                "Check-in kann erst geöffnet werden, wenn mindestens ein Team existiert",
-            ));
+        let solo_only =
+            existing.try_get::<Option<InviteMode>, _>("invite_mode")? == Some(InviteMode::SoloOnly);
+        let team_size: i64 = existing.try_get("team_size")?;
+        if solo_only && team_size == 1 {
+            let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
+            let profiles = crate::public::helpers::enrich_for_ids(&state, ids).await?;
+            assign_random_teams_with_profiles(
+                &state.pool,
+                &profiles,
+                tournament_id,
+                &mut NoShuffle,
+            )
+            .await?;
         }
     }
 

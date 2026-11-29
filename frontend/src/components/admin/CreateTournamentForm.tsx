@@ -4,7 +4,8 @@ import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
 import { useCreateTournament } from '@/hooks/useTournament'
 import { localInputToIso } from '@/lib/league'
-import { AlertCircle, CheckCircle, Copy, Trophy } from 'lucide-react'
+import { registrationWindowError } from '@/lib/registrationWindow'
+import { AlertCircle, Copy, Trophy } from 'lucide-react'
 import ChoiceCards from './settings/ChoiceCards'
 import GameRulesFields from './settings/GameRulesFields'
 import SpecialSettingsFields from './settings/SpecialSettingsFields'
@@ -32,6 +33,7 @@ import { DEFAULT_REMINDER_OFFSETS, DEFAULT_START_REMINDER_OFFSETS, offsetsOrDefa
 
 interface CreateTournamentFormProps {
   template?: CreateTemplate
+  onCreated?: (tournament: { id: number; name: string }) => void
 }
 
 interface CreateFormDates {
@@ -72,12 +74,12 @@ function gameRulesSummary(rules: GameRulesState): string {
   return `Aktuell: ${mode} · Preset ${PRESET_LABELS[rules.preset]} · ${lobby}`
 }
 
-export default function CreateTournamentForm({ template }: CreateTournamentFormProps) {
+export default function CreateTournamentForm({ template, onCreated }: CreateTournamentFormProps) {
   const [values, setValues] = useState<CreateFormValues>(() => template?.values ?? defaultCreateValues())
   const [dates, setDates] = useState<CreateFormDates>(EMPTY_DATES)
   const [rulesOpen, setRulesOpen] = useState(false)
   const [customJsonError, setCustomJsonError] = useState('')
-  const [successMsg, setSuccessMsg] = useState('')
+  const [dateError, setDateError] = useState('')
   const [templateSource, setTemplateSource] = useState(template?.sourceName ?? null)
   const createMutation = useCreateTournament()
   const league = values.tournamentFormat === 'league'
@@ -87,7 +89,9 @@ export default function CreateTournamentForm({ template }: CreateTournamentFormP
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    setSuccessMsg('')
+    const windowError = registrationWindowError(localInputToIso(dates.regStart), localInputToIso(dates.regEnd))
+    setDateError(windowError)
+    if (windowError) return
     const lobby = resolveLobbyPayload(values.gameRules)
     if (!lobby.ok) {
       setCustomJsonError(lobby.error)
@@ -126,20 +130,20 @@ export default function CreateTournamentForm({ template }: CreateTournamentFormP
       },
       {
         onSuccess: (tournament) => {
-          setSuccessMsg(`Turnier "${tournament.name}" wurde erfolgreich erstellt!`)
           setValues(defaultCreateValues())
           setDates(EMPTY_DATES)
           setTemplateSource(null)
+          onCreated?.(tournament)
         },
       },
     )
   }
 
   return (
-    <Card className="sm:p-2">
+    <Card className="sm:p-7">
       <div className="mb-5 flex items-center gap-2">
         <Trophy size={20} className="text-primary" />
-        <h2 className="text-lg font-semibold text-foreground">Neues Turnier erstellen</h2>
+        <h2 className="text-lg font-semibold text-foreground">Name, Termine und Format</h2>
       </div>
 
       {templateSource && (
@@ -204,7 +208,7 @@ export default function CreateTournamentForm({ template }: CreateTournamentFormP
         </CollapsibleSection>
 
         {createMutation.isError && (
-          <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+          <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
             <AlertCircle size={16} />
             <span>
               {createMutation.error instanceof Error ? createMutation.error.message : 'Fehler beim Erstellen'}
@@ -219,10 +223,10 @@ export default function CreateTournamentForm({ template }: CreateTournamentFormP
           </div>
         )}
 
-        {successMsg && (
-          <div className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
-            <CheckCircle size={16} />
-            <span>{successMsg}</span>
+        {dateError && (
+          <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-400">
+            <AlertCircle size={16} />
+            <span>{dateError}</span>
           </div>
         )}
 

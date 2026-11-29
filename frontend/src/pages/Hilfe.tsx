@@ -1,7 +1,8 @@
 import { motion } from 'framer-motion'
+import { Link } from 'react-router-dom'
 import Card from '@/components/ui/Card'
 import { useAuth } from '@/hooks/useAuth'
-import { DISCORD_INVITE_URL, TOURNAMENT_RULES_URL } from '@/lib/discord'
+import { DISCORD_INVITE_URL } from '@/lib/discord'
 import {
   BookOpen, Settings, Trophy, ScrollText,
   AlertTriangle
@@ -72,17 +73,15 @@ export default function Hilfe() {
         <ScrollText size={32} className="mx-auto text-primary" />
         <h2 className="text-xl font-bold text-foreground uppercase tracking-widest">Regelwerk</h2>
         <p className="text-sm text-muted max-w-md mx-auto">
-          Die aktuellen Turnierregeln findest du auf unserem Discord im Kanal #turnier-regeln.
+          Hier findest du die aktuellen Turnierregeln. Sie werden mit unserem Discord abgeglichen.
         </p>
         <div className="pt-2">
-          <a
-            href={TOURNAMENT_RULES_URL}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            to="/regelwerk"
             className="inline-flex items-center gap-2 bg-primary hover:bg-primary-hover text-on-gold px-8 py-3 rounded-lg font-bold uppercase tracking-widest text-xs transition-colors"
           >
-            Regeln auf Discord lesen
-          </a>
+            Vollständiges Regelwerk lesen
+          </Link>
         </div>
       </Card>
 
