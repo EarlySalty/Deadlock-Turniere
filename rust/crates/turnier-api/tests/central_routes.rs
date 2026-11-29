@@ -2453,11 +2453,12 @@ async fn duel_checkin_opens_while_rank_lookup_is_down() {
 #[tokio::test]
 async fn discord_session_renews_cookie_but_guest_does_not() {
     let ctx = setup().await;
-    let token = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role"]).await;
+    let token = session(&ctx.pool, PLAYER_ID, "Player", &[]).await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role"]).await;
     let guest = turnier_auth::create_guest_session(&ctx.pool, -9876, "Guest", 7)
         .await
         .unwrap();
-    for (token, renewal) in [(&token, true), (&guest, false)] {
+    for (token, renewal) in [(&token, true), (&guest, false), (&admin, false)] {
         let before: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
             "UPDATE turnier.sessions SET expires_at = now() + interval '2 days' WHERE token = $1 RETURNING expires_at",
         ).bind(turnier_db::bearer::lookup(token)).fetch_one(&ctx.pool).await.unwrap();
@@ -2482,7 +2483,16 @@ async fn discord_session_renews_cookie_but_guest_does_not() {
             if let Some(cookie) = cookie {
                 let cookie = cookie.to_str().unwrap();
                 assert!(cookie.contains("HttpOnly"));
-                assert!(cookie.contains("Max-Age=60479"));
+                let age: i64 = cookie
+                    .split("Max-Age=")
+                    .nth(1)
+                    .unwrap()
+                    .split(';')
+                    .next()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!((604_790..=604_800).contains(&age));
             }
         }
         let after: chrono::DateTime<chrono::Utc> =

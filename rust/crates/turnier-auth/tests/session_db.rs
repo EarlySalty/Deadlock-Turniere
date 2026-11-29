@@ -172,3 +172,81 @@ fn parse_utc(value: &str) -> DateTime<Utc> {
         .unwrap()
         .with_timezone(&Utc)
 }
+
+#[tokio::test]
+async fn sliding_sessions_obey_configured_absolute_age_and_fixed_privileged_lifetime() {
+    use chrono::Duration;
+    use turnier_auth::resolve_session_with_lifetime;
+    let db = temp_db().await;
+    let pool = db.pool();
+    let sets = role_sets();
+    let now = Utc::now();
+    for (role, age, expected, renews) in [
+        ("ordinary", 4, true, true),
+        ("ordinary", 19, true, true),
+        ("ordinary", 20, false, false),
+        ("ordinary", 80, false, false),
+        ("admin1", 4, true, false),
+        ("mod1", 4, true, false),
+        ("admin1", 7, false, false),
+        ("mod1", 7, false, false),
+        ("admin1", 20, false, false),
+        ("ordinary", -1, false, false),
+    ] {
+        let token = create_session(pool, "123456789012345679", "n", "a", &[role.to_owned()])
+            .await
+            .unwrap();
+        let created = now - Duration::days(age);
+        let old_expiry = now + Duration::hours(12);
+        let hash = turnier_db::bearer::lookup(&token);
+        sqlx::query("UPDATE turnier.sessions SET created_at=$2, expires_at=$3 WHERE token=$1")
+            .bind(&hash)
+            .bind(created)
+            .bind(old_expiry)
+            .execute(pool)
+            .await
+            .unwrap();
+        let result = resolve_session_with_lifetime(pool, &token, &sets, 7, 20).await;
+        if expected {
+            let (_, cookie) = result.unwrap();
+            assert_eq!(cookie.is_some(), renews, "{role} age {age}");
+            let expiry: DateTime<Utc> =
+                sqlx::query_scalar("SELECT expires_at FROM turnier.sessions WHERE token=$1")
+                    .bind(&hash)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if renews {
+                assert!(expiry > old_expiry);
+                assert!(expiry <= created + Duration::days(20));
+                let (_, second) = resolve_session_with_lifetime(pool, &token, &sets, 7, 20)
+                    .await
+                    .unwrap();
+                assert!(second.is_none());
+            } else {
+                assert_eq!(expiry.timestamp(), old_expiry.timestamp());
+            }
+        } else {
+            assert_eq!(result.unwrap_err().status_code(), 401, "{role} age {age}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn schema_rejects_missing_creation_timestamp() {
+    let db = temp_db().await;
+    let pool = db.pool();
+    let token = create_session(pool, "123456789012345679", "n", "a", &[])
+        .await
+        .unwrap();
+    let hash = turnier_db::bearer::lookup(&token);
+    let error = sqlx::query("UPDATE turnier.sessions SET created_at = NULL WHERE token=$1")
+        .bind(&hash)
+        .execute(pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("23502")
+    );
+}

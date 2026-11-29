@@ -62,6 +62,7 @@ impl FromRequestParts<AppState> for AuthUser {
             &token,
             &state.role_sets,
             state.config.limits.session_lifetime_days,
+            state.config.limits.session_absolute_lifetime_days,
         )
         .await?;
         if let Some(seconds) = refreshed {

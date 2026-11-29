@@ -196,6 +196,8 @@ impl Default for AssetsConfig {
 #[serde(deny_unknown_fields)]
 pub struct LimitsConfig {
     pub session_lifetime_days: i64,
+    #[serde(default = "default_session_absolute_lifetime_days")]
+    pub session_absolute_lifetime_days: i64,
     pub avatar_bytes: usize,
     pub request_body_bytes: usize,
     pub comp_body_bytes: usize,
@@ -209,6 +211,9 @@ pub struct LimitsConfig {
     pub draft_viewer_ttl_seconds: u64,
     pub observer_live_queue_rows: usize,
 }
+fn default_session_absolute_lifetime_days() -> i64 {
+    30
+}
 fn default_guest_logins_per_hour() -> usize {
     10
 }
@@ -216,6 +221,7 @@ impl Default for LimitsConfig {
     fn default() -> Self {
         Self {
             session_lifetime_days: 7,
+            session_absolute_lifetime_days: default_session_absolute_lifetime_days(),
             avatar_bytes: 2 * 1024 * 1024,
             request_body_bytes: 2 * 1024 * 1024,
             comp_body_bytes: 32 * 1024,
@@ -758,8 +764,9 @@ impl LimitsConfig {
     fn validate(&self) -> Result<(), ConfigError> {
         let size = |v: usize| v as u64;
         let days = u64::try_from(self.session_lifetime_days).unwrap_or(0);
-        let checks: [(u64, u64, u64, &'static str); 13] = [
+        let checks: [(u64, u64, u64, &'static str); 14] = [
             (days, 1, 30, "limits.session_lifetime_days: 1 bis 30"),
+            (u64::try_from(self.session_absolute_lifetime_days).unwrap_or(0), days.max(1), 90, "limits.session_absolute_lifetime_days: mindestens session_lifetime_days, höchstens 90"),
             (size(self.avatar_bytes), 1, 16 * 1024 * 1024, "limits.avatar_bytes: 1 bis 16 MiB"),
             (size(self.request_body_bytes), 1024, 32 * 1024 * 1024, "limits.request_body_bytes: 1 KiB bis 32 MiB"),
             (size(self.comp_body_bytes), 1024, 1024 * 1024, "limits.comp_body_bytes: 1 KiB bis 1 MiB"),

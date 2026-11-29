@@ -79,12 +79,19 @@ abweichen, für Team-Namen unkritisch.
 
 ## Auth (`turnier-auth`)
 
-### KI-A01 [erhalten]: Rollen-Staleness bis zu 7 Tage
-`discord_oauth.py:130` vs. `middleware.py`: Die Discord-Rollen werden beim Login
-in der Session eingefroren und bis zu 7 Tage für `is_admin`/`is_mod` genutzt.
-Entzogene Rollen wirken erst beim Session-Ablauf.
-**Erhalten:** `create_session` speichert die Rollen-CSV; `resolve_session`
-berechnet die Flags daraus, ohne Re-Validierung gegen den Broker.
+### KI-A01 [begrenzt]: Rollen-Staleness bis zum absoluten Session-Ablauf
+Die Discord-Rollen werden beim OAuth-Login in der Session eingefroren.
+Admin- und Mod-Sessions werden nicht verlängert: Ihre Berechtigungen gelten
+höchstens bis `created_at + limits.session_lifetime_days` (Standard 7 Tage,
+konfigurierbar 1 bis 30 Tage). Gast-Sessions bleiben ebenfalls fest befristet.
+Normale Discord-Sessions können bei weniger als der halben Laufzeit verlängert
+werden, aber nie über `created_at + limits.session_absolute_lifetime_days`
+(Standard 30 Tage, mindestens die normale Laufzeit, höchstens 90 Tage).
+Fehlende oder zukünftige Erstellungszeitpunkte machen die Session ungültig.
+Entzogene Discord-Rollen werden erst beim erneuten OAuth-Login wirksam;
+für sofortigen Entzug müssen die betreffenden Sessions gelöscht werden.
+`resolve_session_with_lifetime` berechnet die Flags aus der Rollen-CSV,
+ohne Re-Validierung gegen Discord.
 
 ### KI-A02 [erhalten]: Rollen als komma-separierter String
 `discord_roles` bleibt CSV (kein JSON-Array, keine Join-Tabelle). Ein Komma in

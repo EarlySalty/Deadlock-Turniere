@@ -114,6 +114,7 @@ heroes_fallback_cache_seconds = 60
 [limits]
 # Neue Sessions: 1 bis 30 Tage. Bestehende Ablaufzeiten bleiben unverändert.
 session_lifetime_days = 7
+session_absolute_lifetime_days = 30
 # Grenzen: Upload 16 MiB, gesamte API-Nutzlast 32 MiB, Comp-Nutzlast 1 MiB.
 avatar_bytes = 2097152
 request_body_bytes = 2097152
