@@ -280,10 +280,9 @@ pub async fn prepare_checkin_in_tx(
         return Err(TournamentError::Validation(message.into()));
     }
     if solo_only && team_size == 1 {
-        let unassigned: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM turnier.tournament_signups \
-             WHERE tournament_id = $1 AND team_id IS NULL",
-        )
+        let unassigned: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM turnier.tournament_signups WHERE {UNBOUND_SOLO_SIGNUPS}"
+        ))
         .bind(tournament_id)
         .fetch_one(&mut **tx)
         .await?;
@@ -429,10 +428,9 @@ pub async fn unassigned_signup_discord_ids(
     pool: &sqlx::Pool<Postgres>,
     tournament_id: i64,
 ) -> TournamentResult<Vec<String>> {
-    let ids: Vec<(i64,)> = sqlx::query_as(
-        "SELECT discord_id FROM turnier.tournament_signups \
-         WHERE tournament_id = $1 AND team_id IS NULL",
-    )
+    let ids: Vec<(i64,)> = sqlx::query_as(&format!(
+        "SELECT discord_id FROM turnier.tournament_signups WHERE {UNBOUND_SOLO_SIGNUPS}"
+    ))
     .bind(tournament_id)
     .fetch_all(pool)
     .await?;

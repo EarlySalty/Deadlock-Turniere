@@ -682,3 +682,55 @@ async fn scheduler_haelt_checkin_ohne_teilnehmer_an() {
         assert_eq!(tournament_status(&pool, id).await, "registration");
     }
 }
+
+#[tokio::test]
+async fn scheduler_oeffnet_1v1_checkin_trotz_warteliste() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let config = test_config();
+    let notifier = fake_notifier(pool.clone(), &config);
+    let matchmgr = fake_match_manager(pool.clone(), &config);
+    let id = solo_duel(&pool, 3).await;
+    sqlx::query(
+        "INSERT INTO turnier.solo_balance_runs (tournament_id, team_count, team_size) \
+         VALUES ($1, 1, 2)",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .expect("balance run");
+    sqlx::query(
+        "INSERT INTO turnier.solo_balance_waitlist (tournament_id, signup_id, discord_id, position) \
+         SELECT tournament_id, id, discord_id, 1 FROM turnier.tournament_signups \
+         WHERE tournament_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .expect("waitlist");
+
+    advance_tournament_status(
+        &pool,
+        &matchmgr,
+        &notifier,
+        id,
+        TournamentStatus::Registration,
+        TournamentStatus::Checkin,
+        "scheduler",
+        None,
+    )
+    .await
+    .expect("advance ok");
+
+    assert_eq!(tournament_status(&pool, id).await, "checkin");
+    let (teams, unassigned): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM turnier.teams WHERE tournament_id = $1), \
+                (SELECT COUNT(*) FROM turnier.tournament_signups \
+                 WHERE tournament_id = $1 AND team_id IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .expect("counts");
+    assert_eq!((teams, unassigned), (2, 1));
+}
