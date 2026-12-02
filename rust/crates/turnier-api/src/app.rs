@@ -40,6 +40,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(crate::comp::router(&state.config))
         .merge(observer::router())
         .merge(internal_automatik::router())
+        .merge(crate::internal_pug::router())
         .merge(internal_scrims::router())
         .merge(crate::hud::router())
         .merge(test_mode::router(&state.config))

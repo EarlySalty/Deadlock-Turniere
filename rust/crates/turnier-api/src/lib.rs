@@ -25,6 +25,7 @@ pub mod consent;
 pub mod draft;
 pub mod hud;
 pub mod internal_automatik;
+pub mod internal_pug;
 pub mod internal_scrims;
 pub mod leaderboard;
 pub mod league_view;

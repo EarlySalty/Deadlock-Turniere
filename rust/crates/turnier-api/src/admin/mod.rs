@@ -28,6 +28,7 @@ mod brackets;
 mod casters;
 mod group_matches;
 mod helpers;
+pub(crate) use helpers::serialize_lobby_settings;
 mod league;
 mod loaders;
 mod matches;
