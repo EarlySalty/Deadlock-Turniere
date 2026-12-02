@@ -1,3 +1,5 @@
+#![cfg(feature = "testing")]
+
 //! Integrationstests der Ergebnisverarbeitung (Bracket + Group) gegen eine
 //! zentrale Wegwerf-PG-DB. Belegt insbesondere die bewusst erhaltenen Befunde:
 //! Bracket schreibt winner_id in `match_results.winning_team`, Group den Slot.

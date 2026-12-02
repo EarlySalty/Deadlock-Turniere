@@ -1,3 +1,5 @@
+#![cfg(feature = "testing")]
+
 //! Opt-out-Guards fuer alle DM-Sendepfade im Discord-Notifier.
 
 use chrono::{DateTime, Utc};
