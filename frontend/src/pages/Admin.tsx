@@ -11,7 +11,6 @@ import Button from '@/components/ui/Button'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import CreateTournamentForm from '@/components/admin/CreateTournamentForm'
 import TournamentManager from '@/components/admin/TournamentManager'
-import ParticipantManager from '@/components/admin/ParticipantManager'
 import TeamBuilderPanel from '@/components/admin/TeamBuilderPanel'
 import { ParticipantMarksContext } from '@/components/admin/participantMarksContext'
 import AdminWorkflowPanel from '@/components/admin/AdminWorkflowPanel'
@@ -426,7 +425,7 @@ export default function Admin() {
                       />
                     )}
 
-                    {activePhase === 'participants' && canManageParticipants && liveDetail.team_size > 1 && (
+                    {activePhase === 'participants' && canManageParticipants && (
                       <ParticipantMarksContext.Provider value={participantMarks}>
                         <TeamBuilderPanel
                           key={liveDetail.id}
@@ -437,39 +436,10 @@ export default function Admin() {
                           signups={liveDetail.signups}
                           checkedInIds={liveDetail.checked_in_ids}
                           canAddPlayers={liveDetail.registration_open}
+                          replacementsOpen={liveDetail.replacements_open}
+                          soloOnly={liveDetail.invite_mode === 'solo_only'}
                         />
                       </ParticipantMarksContext.Provider>
-                    )}
-
-                    {activePhase === 'participants' && canManageParticipants && liveDetail.team_size > 1 && (
-                      <details className="min-w-0 rounded-xl border border-border bg-card/40">
-                        <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-foreground hover:text-primary">
-                          Weitere Teamaktionen (Solo-Balance, Anmeldungen, Löschen, Recruiting, Ersatzspieler)
-                        </summary>
-                        <div className="min-w-0 border-t border-border p-3 sm:p-4">
-                          <ParticipantManager
-                            tournamentId={liveDetail.id}
-                            replacementsOpen={liveDetail.replacements_open}
-                            teamSize={liveDetail.team_size}
-                            benchSlots={liveDetail.bench_slots ?? 0}
-                            teams={liveDetail.teams}
-                            signups={liveDetail.signups}
-                            soloOnly={liveDetail.invite_mode === 'solo_only'}
-                          />
-                        </div>
-                      </details>
-                    )}
-
-                    {activePhase === 'participants' && canManageParticipants && liveDetail.team_size <= 1 && (
-                      <ParticipantManager
-                        tournamentId={liveDetail.id}
-                        replacementsOpen={liveDetail.replacements_open}
-                        teamSize={liveDetail.team_size}
-                        benchSlots={liveDetail.bench_slots ?? 0}
-                        teams={liveDetail.teams}
-                        signups={liveDetail.signups}
-                        soloOnly={liveDetail.invite_mode === 'solo_only'}
-                      />
                     )}
 
                     {activePhase === 'checkin' && liveDetail.status === 'checkin' && (

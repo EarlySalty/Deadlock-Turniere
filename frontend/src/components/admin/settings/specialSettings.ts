@@ -5,6 +5,8 @@ export interface SpecialSettingsState {
   inviteWindowStart: string
   inviteWindowEnd: string
   noShowGrace: number
+  requireSteamLink?: boolean
+  minRank?: number | null
   excludeFromLeaderboard: boolean
 }
 
@@ -14,6 +16,8 @@ export function defaultSpecialSettings(): SpecialSettingsState {
     inviteWindowStart: '',
     inviteWindowEnd: '',
     noShowGrace: 10,
+    requireSteamLink: false,
+    minRank: null,
     excludeFromLeaderboard: false,
   }
 }

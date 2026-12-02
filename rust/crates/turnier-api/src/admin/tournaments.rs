@@ -231,11 +231,11 @@ async fn create_tournament(
           invite_mode, invite_window_start, invite_window_end, tournament_mode, tournament_game_mode,
           auto_lobby_enabled, exclude_from_leaderboard, is_test, reminder_offsets, rules,
           series_format, final_series_format, match_objective, no_show_grace_minutes,
-          start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots)
+          start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots, require_steam_link, min_rank)
          VALUES ($1, 'draft', $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::timestamptz,
                  $8::timestamptz, $9::timestamptz, $10, now(), now(), $11,
                  $12::timestamptz, $13::timestamptz, $14, $15, $16, $17, $18,
-                 $19, $20, $21, $22, $23, $24, $25, $26, 'manual', $27, $28)
+                 $19, $20, $21, $22, $23, $24, $25, $26, 'manual', $27, $28, $29, $30)
          RETURNING id"#,
     )
     .bind(&body.name)
@@ -266,6 +266,8 @@ async fn create_tournament(
     .bind(lobby_settings)
     .bind(tournament_mode_auto)
     .bind(body.bench_slots)
+    .bind(body.require_steam_link)
+    .bind(body.min_rank.map(|rank| rank as i32))
     .fetch_one(&mut *tx)
     .await?;
     ensure_registration_window(&mut tx, tournament_id).await?;
@@ -494,6 +496,14 @@ async fn update_tournament(
     if let Some(v) = body.invite_mode {
         let value = serde_value_str(&v);
         push_typed!("invite_mode", json!(value), PatchBind::Text(Some(value)));
+    }
+    if let Some(v) = body.require_steam_link {
+        push_typed!("require_steam_link", json!(v), PatchBind::Bool(v));
+    }
+    match &body.min_rank {
+        Patch::Missing => {}
+        Patch::Null => push_typed!("min_rank", Value::Null, PatchBind::I64(None)),
+        Patch::Value(v) => push_typed!("min_rank", json!(v), PatchBind::I64(Some(*v))),
     }
     if let Some(v) = body.exclude_from_leaderboard {
         push_typed!("exclude_from_leaderboard", json!(v), PatchBind::Bool(v));

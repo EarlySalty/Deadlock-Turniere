@@ -170,6 +170,10 @@ impl RankResolver for NullResolver {
         Ok(None)
     }
 
+    async fn fresh_rank_profile(&self, _discord_id: &str) -> SteamResult<Option<RankProfile>> {
+        Ok(None)
+    }
+
     async fn rank_profiles(
         &self,
         _discord_ids: &[String],

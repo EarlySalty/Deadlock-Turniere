@@ -52,9 +52,17 @@ impl RankCacheRow {
 }
 
 #[derive(Debug, FromRow)]
+struct TimedRankCacheRow {
+    remaining_secs: f64,
+    #[sqlx(flatten)]
+    row: RankCacheRow,
+}
+
+#[derive(Debug, FromRow)]
 struct BatchRankCacheRow {
     discord_id: i64,
     fresh: bool,
+    remaining_secs: f64,
     #[sqlx(flatten)]
     row: RankCacheRow,
 }
@@ -100,8 +108,9 @@ impl RankCache {
         }
         let discord_id_db = parse_discord_id(discord_id)?;
 
-        let row: Option<RankCacheRow> = sqlx::query_as(
-            "SELECT source, steam_id, rank, rank_tier, subrank, rank_score \
+        let row: Option<TimedRankCacheRow> = sqlx::query_as(
+            "SELECT source, steam_id, rank, rank_tier, subrank, rank_score, \
+             EXTRACT(EPOCH FROM (cached_at + ($2::bigint * interval '1 second') - now()))::double precision AS remaining_secs \
              FROM turnier.\"rank_cache\" \
              WHERE discord_id = $1 AND cached_at > now() - ($2::bigint * interval '1 second')",
         )
@@ -114,8 +123,11 @@ impl RankCache {
             return Ok(None);
         };
 
-        let profile = row.into_profile();
-        self.set_memory(discord_id, &profile);
+        let remaining = self.remaining_ttl(row.remaining_secs);
+        let profile = row.row.into_profile();
+        if let Some(ttl) = remaining {
+            self.set_memory_with_ttl(discord_id, &profile, ttl);
+        }
         Ok(Some(profile))
     }
 
@@ -123,21 +135,40 @@ impl RankCache {
         &self,
         discord_ids: &[String],
     ) -> SteamResult<HashMap<String, CachedRank>> {
+        self.lookup_many_with_memory(discord_ids, true).await
+    }
+
+    pub async fn lookup_many_l2(
+        &self,
+        discord_ids: &[String],
+    ) -> SteamResult<HashMap<String, CachedRank>> {
+        self.lookup_many_with_memory(discord_ids, false).await
+    }
+
+    async fn lookup_many_with_memory(
+        &self,
+        discord_ids: &[String],
+        use_memory: bool,
+    ) -> SteamResult<HashMap<String, CachedRank>> {
         let mut found = HashMap::new();
         let mut pending: Vec<i64> = Vec::new();
         for discord_id in discord_ids {
             if found.contains_key(discord_id) {
                 continue;
             }
-            if let Some(profile) = self.get_memory(discord_id) {
-                found.insert(
-                    discord_id.clone(),
-                    CachedRank {
-                        profile,
-                        fresh: true,
-                    },
-                );
-            } else if let Ok(parsed) = parse_discord_id(discord_id) {
+            if use_memory {
+                if let Some(profile) = self.get_memory(discord_id) {
+                    found.insert(
+                        discord_id.clone(),
+                        CachedRank {
+                            profile,
+                            fresh: true,
+                        },
+                    );
+                    continue;
+                }
+            }
+            if let Ok(parsed) = parse_discord_id(discord_id) {
                 pending.push(parsed);
             }
         }
@@ -147,7 +178,8 @@ impl RankCache {
 
         let rows: Vec<BatchRankCacheRow> = sqlx::query_as(
             "SELECT discord_id, source, steam_id, rank, rank_tier, subrank, rank_score, \
-             cached_at > now() - ($2::bigint * interval '1 second') AS fresh \
+             cached_at > now() - ($2::bigint * interval '1 second') AS fresh, \
+             EXTRACT(EPOCH FROM (cached_at + ($2::bigint * interval '1 second') - now()))::double precision AS remaining_secs \
              FROM turnier.\"rank_cache\" WHERE discord_id = ANY($1)",
         )
         .bind(&pending)
@@ -157,15 +189,21 @@ impl RankCache {
 
         for row in rows {
             let discord_id = row.discord_id.to_string();
+            let remaining = row
+                .fresh
+                .then(|| self.remaining_ttl(row.remaining_secs))
+                .flatten();
             let profile = row.row.into_profile();
-            if row.fresh {
-                self.set_memory(&discord_id, &profile);
+            if let Some(ttl) = remaining {
+                self.set_memory_with_ttl(&discord_id, &profile, ttl);
+            } else {
+                self.evict_memory(&discord_id);
             }
             found.insert(
                 discord_id,
                 CachedRank {
                     profile,
-                    fresh: row.fresh,
+                    fresh: remaining.is_some(),
                 },
             );
         }
@@ -222,16 +260,58 @@ impl RankCache {
         Some(entry.profile.clone())
     }
 
-    /// Setzt einen L1-Eintrag mit 24-h-TTL.
+    fn remaining_ttl(&self, seconds: f64) -> Option<Duration> {
+        clamp_remaining_ttl(seconds, self.ttl)
+    }
+
+    fn evict_memory(&self, discord_id: &str) {
+        if let Ok(mut guard) = self.memory.lock() {
+            guard.remove(discord_id);
+        }
+    }
+
     fn set_memory(&self, discord_id: &str, profile: &RankProfile) {
+        self.set_memory_with_ttl(discord_id, profile, self.ttl);
+    }
+
+    fn set_memory_with_ttl(&self, discord_id: &str, profile: &RankProfile, ttl: Duration) {
         if let Ok(mut guard) = self.memory.lock() {
             guard.insert(
                 discord_id.to_string(),
                 MemoryEntry {
-                    expires_at: Instant::now() + self.ttl,
+                    expires_at: Instant::now() + ttl.min(self.ttl),
                     profile: profile.clone(),
                 },
             );
         }
+    }
+}
+
+fn clamp_remaining_ttl(seconds: f64, max_ttl: Duration) -> Option<Duration> {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(seconds)
+        .ok()
+        .map(|duration| duration.min(max_ttl))
+        .filter(|duration| !duration.is_zero())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_remaining_ttl_caps_and_rejects_expired_values() {
+        let max_ttl = Duration::from_secs(3600);
+        assert_eq!(
+            clamp_remaining_ttl(120.5, max_ttl),
+            Some(Duration::from_secs_f64(120.5))
+        );
+        assert_eq!(clamp_remaining_ttl(7200.0, max_ttl), Some(max_ttl));
+        assert_eq!(clamp_remaining_ttl(0.0, max_ttl), None);
+        assert_eq!(clamp_remaining_ttl(-5.0, max_ttl), None);
+        assert_eq!(clamp_remaining_ttl(f64::NAN, max_ttl), None);
+        assert_eq!(clamp_remaining_ttl(f64::INFINITY, max_ttl), None);
     }
 }

@@ -121,6 +121,8 @@ export default function CreateTournamentForm({ template, onCreated }: CreateTour
         lobby_settings: lobby.settings,
         tournament_game_mode: gameRules.gameMode,
         auto_lobby_enabled: gameRules.autoLobby,
+        require_steam_link: special.requireSteamLink ?? false,
+        min_rank: special.minRank ?? null,
         exclude_from_leaderboard: special.excludeFromLeaderboard,
         reminder_offsets: offsetsOrDefault(values.reminderOffsets, DEFAULT_REMINDER_OFFSETS),
         start_reminder_offsets: offsetsOrDefault(values.startReminderOffsets, DEFAULT_START_REMINDER_OFFSETS),
