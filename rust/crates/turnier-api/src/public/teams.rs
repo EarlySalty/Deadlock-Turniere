@@ -70,6 +70,8 @@ async fn create_team(
     let user_discord_id = db::parse_participant_id(&user.discord_id)?;
     helpers::precheck_player_team_registration(pool, tournament_id).await?;
     let rank = helpers::load_rank_input(&state, &user.discord_id).await;
+    let fallback_tier =
+        helpers::resolve_fallback_rank_tier(&state, tournament_id, user_discord_id).await?;
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
@@ -117,7 +119,7 @@ async fn create_team(
         tournament_id,
         user_discord_id,
         helpers::GuardActor::SelfUser,
-        state.config.steam.rank_cache_seconds as i64,
+        fallback_tier,
     )
     .await?;
     let team_id = helpers::insert_team(
@@ -172,6 +174,8 @@ async fn join_team(
     ensure_team_open_for_join(&precheck_team)?;
 
     let rank = helpers::load_rank_input(&state, &user.discord_id).await;
+    let fallback_tier =
+        helpers::resolve_fallback_rank_tier(&state, tournament_id, user_discord_id).await?;
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
@@ -228,7 +232,7 @@ async fn join_team(
         tournament_id,
         user_discord_id,
         helpers::GuardActor::SelfUser,
-        state.config.steam.rank_cache_seconds as i64,
+        fallback_tier,
     )
     .await?;
 

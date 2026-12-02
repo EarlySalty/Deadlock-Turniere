@@ -75,6 +75,25 @@ async fn invite_to_team_by_signup(
     Path((tournament_id, team_id, signup_id)): Path<(i64, i64, i64)>,
 ) -> WebResult<Json<Value>> {
     let pool = &state.pool;
+    let precheck = helpers::load_tournament_or_404(pool, tournament_id).await?;
+    let precheck_team = helpers::load_team_or_404(pool, tournament_id, team_id).await?;
+    helpers::ensure_captain(&user, &precheck_team.captain_discord_id)?;
+    helpers::ensure_player_teams_allowed(&precheck)?;
+    helpers::ensure_registration_open(precheck.status)?;
+    let auto_accept_participant: Option<i64> = sqlx::query_scalar(
+        "SELECT s.discord_id FROM turnier.tournament_signups s JOIN turnier.user_profiles p ON p.discord_id = s.discord_id WHERE s.id = $1 AND s.tournament_id = $2 AND p.invite_auto_accept",
+    )
+    .bind(signup_id)
+    .bind(tournament_id)
+    .fetch_optional(pool)
+    .await?;
+    let fallback_tier = match auto_accept_participant {
+        Some(participant_id) => {
+            helpers::resolve_fallback_rank_tier(&state, tournament_id, participant_id).await?
+        }
+        None => None,
+    };
+
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
@@ -175,12 +194,14 @@ async fn invite_to_team_by_signup(
     };
 
     if auto_accept {
+        let fallback_tier =
+            fallback_tier.filter(|_| auto_accept_participant == Some(signup.discord_id));
         helpers::check_signup_requirements(
             &mut tx,
             tournament_id,
             signup.discord_id,
             helpers::GuardActor::TargetPlayer,
-            state.config.steam.rank_cache_seconds as i64,
+            fallback_tier,
         )
         .await?;
         let rank = RankInput {
@@ -331,6 +352,8 @@ async fn accept_team_invitation(
     .fetch_optional(pool)
     .await?;
     ensure_invitation_open(open_invitation.as_ref(), user_discord_id)?;
+    let fallback_tier =
+        helpers::resolve_fallback_rank_tier(&state, tournament_id, user_discord_id).await?;
 
     // Rangdaten aus vorhandenem Signup, sonst frisch vom Resolver.
     let signup: Option<SignupRow> = sqlx::query_as(
@@ -392,7 +415,7 @@ async fn accept_team_invitation(
         tournament_id,
         user_discord_id,
         helpers::GuardActor::SelfUser,
-        state.config.steam.rank_cache_seconds as i64,
+        fallback_tier,
     )
     .await?;
 
@@ -476,6 +499,8 @@ async fn apply_to_team(
     helpers::precheck_player_team_registration(pool, tournament_id).await?;
     let discord_name =
         helpers::resolve_discord_name(pool, &user.discord_id, user.discord_name.as_deref()).await?;
+    let fallback_tier =
+        helpers::resolve_fallback_rank_tier(&state, tournament_id, user_discord_id).await?;
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
@@ -514,7 +539,7 @@ async fn apply_to_team(
         tournament_id,
         user_discord_id,
         helpers::GuardActor::SelfUser,
-        state.config.steam.rank_cache_seconds as i64,
+        fallback_tier,
     )
     .await?;
 
@@ -624,6 +649,8 @@ async fn accept_team_application(
         return Err(WebError::not_found("Bewerbung nicht gefunden"));
     };
     let application_discord_id = db::discord_id_to_string(application.discord_id);
+    let fallback_tier =
+        helpers::resolve_fallback_rank_tier(&state, tournament_id, application.discord_id).await?;
 
     // Rangdaten aus vorhandenem Signup, sonst frisch vom Resolver.
     let signup: Option<SignupRow> = sqlx::query_as(
@@ -692,7 +719,7 @@ async fn accept_team_application(
         tournament_id,
         application.discord_id,
         helpers::GuardActor::TargetPlayer,
-        state.config.steam.rank_cache_seconds as i64,
+        fallback_tier,
     )
     .await?;
 

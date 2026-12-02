@@ -276,6 +276,10 @@ async fn setup() -> TestApp {
 }
 
 async fn build_test_router(pool: &Pool) -> Router {
+    build_router(build_test_state(pool).await)
+}
+
+async fn build_test_state(pool: &Pool) -> AppState {
     let config = Config {
         discord_admin_role_ids: "admin-role".to_string(),
         discord_tournament_admin_role_ids: String::new(),
@@ -286,10 +290,9 @@ async fn build_test_router(pool: &Pool) -> Router {
         ..Config::default()
     };
 
-    let state = AppState::build(pool.clone(), Arc::new(config))
+    AppState::build(pool.clone(), Arc::new(config))
         .await
-        .expect("state build");
-    build_router(state)
+        .expect("state build")
 }
 
 async fn session(pool: &Pool, discord_id: &str, name: &str, roles: &[&str]) -> String {
@@ -2989,8 +2992,13 @@ async fn signup_guards_cover_rank_link_guest_and_admin_override() {
         .await
         .expect("expire cached rank");
     let (status, response) = send_json(&ctx.app, Some(&player), Method::POST, &signup, None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
-    assert_eq!(response["detail"], "Dein Deadlock-Rang konnte nicht ermittelt werden. Für dieses Turnier ist mindestens der Rang Emissary erforderlich.");
+    assert_eq!(status, StatusCode::CREATED, "{response}");
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
 
     let (status, link_only) = send_json(
         &ctx.app,
@@ -3153,6 +3161,174 @@ async fn signup_guards_recheck_invitation_status_before_requirements() {
     let (status, body) = request.await.expect("invitation request");
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["detail"], "Einladung ist nicht mehr offen");
+}
+
+struct RefreshRankRoles {
+    participant: String,
+    role: String,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl turnier_steam::DiscordMemberClient for RefreshRankRoles {
+    async fn member_role_ids(
+        &self,
+        discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<Vec<String>>> {
+        if discord_id != self.participant {
+            return Ok(None);
+        }
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(vec![self.role.clone()]))
+    }
+}
+
+#[tokio::test]
+async fn signup_guards_refresh_expired_rank_on_all_entry_paths() {
+    let ctx = setup().await;
+    let captain = session(&ctx.pool, CAPTAIN_ID, "Captain", &[]).await;
+    for path in [
+        "signup",
+        "create",
+        "join",
+        "apply",
+        "accept_application",
+        "accept_invitation",
+        "auto_accept",
+    ] {
+        let participant = match path {
+            "accept_application" => APPLICANT_ID,
+            "accept_invitation" | "auto_accept" => INVITED_ID,
+            _ => PLAYER_ID,
+        };
+        let player = session(&ctx.pool, participant, "Player", &[]).await;
+        seed_consent(&ctx.pool, participant).await;
+        let tournament = seed_tournament(&ctx.pool, path, "registration", 4).await;
+        let team = seed_team(&ctx.pool, tournament, "Team", CAPTAIN_ID).await;
+        sqlx::query("UPDATE turnier.tournaments SET min_rank=6 WHERE id=$1")
+            .bind(tournament)
+            .execute(&ctx.pool)
+            .await
+            .expect("rank guard");
+        let signup_id = if matches!(
+            path,
+            "accept_application" | "accept_invitation" | "auto_accept"
+        ) {
+            Some(seed_signup(&ctx.pool, tournament, participant, "Player").await)
+        } else {
+            None
+        };
+        seed_team_edges(&ctx.pool, tournament, team).await;
+        if path == "apply" {
+            sqlx::query("UPDATE turnier.teams SET recruitment_status='application' WHERE id=$1")
+                .bind(team)
+                .execute(&ctx.pool)
+                .await
+                .expect("application recruitment");
+        }
+        seed_profile(&ctx.pool, participant, path == "auto_accept").await;
+        let application: i64 = sqlx::query_scalar(
+            "SELECT id FROM turnier.team_applications WHERE team_id=$1 AND discord_id=$2",
+        )
+        .bind(team)
+        .bind(id(APPLICANT_ID))
+        .fetch_one(&ctx.pool)
+        .await
+        .expect("application");
+        let invitation: i64 = sqlx::query_scalar(
+            "SELECT id FROM turnier.team_invitations WHERE tournament_id=$1 AND discord_id=$2",
+        )
+        .bind(tournament)
+        .bind(id(INVITED_ID))
+        .fetch_one(&ctx.pool)
+        .await
+        .expect("invitation");
+        let mut state = build_test_state(&ctx.pool).await;
+        let ttl = state.config.steam.rank_cache_seconds;
+        sqlx::query("INSERT INTO turnier.rank_cache (discord_id, source, rank, rank_tier, rank_score, cached_at) VALUES ($1, 'test', 'Ritualist', 5, 32, now() - ($2::bigint * interval '1 second')) ON CONFLICT (discord_id) DO UPDATE SET rank='Ritualist', rank_tier=5, rank_score=32, cached_at=EXCLUDED.cached_at")
+            .bind(id(participant))
+            .bind(ttl as i64 + 1)
+            .execute(&ctx.pool)
+            .await
+            .expect("expired rank");
+        let roles = Arc::new(RefreshRankRoles {
+            participant: participant.to_string(),
+            role: state.config.steam.main_rank_role_ids[5].to_string(),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        state.rank_resolver = Arc::new(
+            turnier_steam::SteamRankResolver::new(
+                turnier_steam::RankCache::with_ttl(ctx.pool.clone(), ttl),
+                None,
+                Some(roles.clone()),
+            )
+            .with_main_rank_roles(state.config.steam.main_rank_role_ids.clone()),
+        );
+        let app = build_router(state);
+        let prefix = format!("/api/tournaments/{tournament}");
+        let (uri, token, body, expected) = match path {
+            "signup" => (
+                format!("{prefix}/signup"),
+                &player,
+                None,
+                StatusCode::CREATED,
+            ),
+            "create" => (
+                format!("{prefix}/teams"),
+                &player,
+                Some(json!({"name":"New team"})),
+                StatusCode::CREATED,
+            ),
+            "join" => (
+                format!("{prefix}/teams/{team}/join"),
+                &player,
+                None,
+                StatusCode::OK,
+            ),
+            "apply" => (
+                format!("{prefix}/teams/{team}/apply"),
+                &player,
+                None,
+                StatusCode::OK,
+            ),
+            "accept_application" => (
+                format!("{prefix}/teams/{team}/applications/{application}/accept"),
+                &captain,
+                None,
+                StatusCode::OK,
+            ),
+            "accept_invitation" => (
+                format!("{prefix}/invitations/{invitation}/accept"),
+                &player,
+                None,
+                StatusCode::OK,
+            ),
+            "auto_accept" => (
+                format!(
+                    "{prefix}/teams/{team}/invite-by-signup/{}",
+                    signup_id.expect("signup")
+                ),
+                &captain,
+                None,
+                StatusCode::OK,
+            ),
+            _ => unreachable!(),
+        };
+        let (status, response) = send_json(&app, Some(token), Method::POST, &uri, body).await;
+        assert_eq!(status, expected, "{path}: {response}");
+        assert_eq!(
+            roles.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "{path}"
+        );
+        let (tier, fresh): (Option<i64>, bool) = sqlx::query_as("SELECT rank_tier, cached_at > now() - ($2::bigint * interval '1 second') FROM turnier.rank_cache WHERE discord_id=$1")
+            .bind(id(participant))
+            .bind(ttl as i64)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("refreshed rank");
+        assert_eq!((tier, fresh), (Some(6), true), "{path}");
+    }
 }
 
 #[tokio::test]

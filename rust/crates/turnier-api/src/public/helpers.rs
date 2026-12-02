@@ -1008,12 +1008,38 @@ pub(crate) enum GuardActor {
     TargetPlayer,
 }
 
+pub(crate) async fn resolve_fallback_rank_tier(
+    state: &AppState,
+    tournament_id: i64,
+    participant_id: i64,
+) -> WebResult<Option<i64>> {
+    if participant_id <= 0 {
+        return Ok(None);
+    }
+    let min_rank: Option<i32> =
+        sqlx::query_scalar("SELECT min_rank FROM turnier.tournaments WHERE id = $1")
+            .bind(tournament_id)
+            .fetch_one(&state.pool)
+            .await?;
+    if min_rank.is_none() {
+        return Ok(None);
+    }
+    Ok(state
+        .rank_resolver
+        .rank_profile(&participant_id.to_string())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|profile| profile.rank_tier)
+        .filter(|tier| (1..=11).contains(tier)))
+}
+
 pub(crate) async fn check_signup_requirements(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     tournament_id: i64,
     participant_id: i64,
     actor: GuardActor,
-    rank_cache_seconds: i64,
+    fallback_tier: Option<i64>,
 ) -> WebResult<()> {
     let (require_steam_link, min_rank): (bool, Option<i32>) = sqlx::query_as(
         "SELECT require_steam_link, min_rank FROM turnier.tournaments WHERE id = $1 FOR UPDATE",
@@ -1056,19 +1082,7 @@ pub(crate) async fn check_signup_requirements(
         .await?
         .flatten()
         .filter(|rank| (1..=11).contains(rank));
-        let tier = match tier {
-            Some(tier) => Some(tier),
-            None => sqlx::query_scalar::<_, Option<i64>>(
-                "SELECT rank_tier::bigint FROM turnier.rank_cache WHERE discord_id = $1 AND cached_at > now() - ($2::bigint * interval '1 second')",
-            )
-            .bind(participant_id)
-            .bind(rank_cache_seconds)
-            .fetch_optional(&mut **tx)
-            .await?
-            .flatten()
-            .filter(|rank| (1..=11).contains(rank)),
-        };
-        check_required_rank(required, tier, actor)?;
+        check_required_rank(required, tier.or(fallback_tier), actor)?;
     }
     Ok(())
 }

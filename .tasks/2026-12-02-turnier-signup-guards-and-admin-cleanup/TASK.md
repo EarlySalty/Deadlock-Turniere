@@ -56,3 +56,13 @@ Evidence: the checked-in JSX contains literal `|` and `-min-rank` values after t
 - Headless Brave against local built frontend and mocked API: public guard badges, guest restriction, team builder, guest/duplicate/bench markers and absence of legacy lists passed. Extended interactive browser run hit a navigation timeout; no claim of full browser interaction coverage.
 - git diff --check: pass; manually inspected changed lines; Gitleaks unavailable. Existing Cargo manifest warnings remain.
 - Self-review only, per explicit single-agent task. No independent review claimed. Merge dependency: central migration must be applied before application rollout; do not merge/deploy as part of this task.
+
+## Review round 3
+
+Goal: require central signup-guard migration at startup and use the shared rank resolver before all seven guarded writes. Boundaries: no frontend changes, external migration edits, merge or deployment. Acceptance: startup reports the missing version; resolver results govern fallback on all seven paths, with verified Steam rank taking precedence.
+
+Cause evidence: main.rs only required the older draft migration despite new columns being mandatory. helpers.rs queried persisted TTL independently of the resolver's L1 and refresh policy; four entry routes bypassed rank lookup for existing signups or applications. Earlier tests directly manipulated persisted cache timestamps instead of testing resolver refresh, masking L1/L2 divergence. All seven guard callers are in scope.
+
+The guard now follows the existing RankResolver contract (`rank_profile`), including its configured L1/L2 TTL and existing refresh/fallback behavior. A manually expired L2 row no longer invalidates a still-fresh L1 profile. Existing signup/member metadata loading is unchanged. The auto-accept preflight checks captain authorization and only resolves for the auto-accept target; the locked write rechecks eligibility and never reuses a different participant's fallback.
+
+Validation so far: requested Clippy with warnings denied passed; core library tests passed (32); frontend lint, 86 tests, TypeScript build and Vite build passed. Turniere-only formatting and diff whitespace checks passed. Recursive cargo fmt --all -- --check still reports unrelated formatting differences in the linked Deadlock-Bots worktree. No external files were modified. Gitleaks unavailable; changed lines manually inspected. Single-agent review only.
