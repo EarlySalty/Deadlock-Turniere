@@ -133,6 +133,10 @@ pub struct TournamentCreate {
     pub auto_lobby_enabled: bool,
     #[serde(default)]
     pub exclude_from_leaderboard: bool,
+    #[serde(default)]
+    pub require_steam_link: bool,
+    #[serde(default)]
+    pub min_rank: Option<i64>,
     #[serde(default = "default_reminder_offsets")]
     pub reminder_offsets: Vec<i64>,
     #[serde(default = "default_start_reminder_offsets")]
@@ -153,6 +157,9 @@ impl TournamentCreate {
     /// nicht in `{1, 3, 5}` liegt.
     pub fn validated(mut self) -> Result<Self, String> {
         check_team_size(self.team_size)?;
+        if let Some(rank) = self.min_rank {
+            check_min_rank(rank)?;
+        }
         crate::bench::check_bench_slots(self.bench_slots)?;
         check_series_format(self.series_format)?;
         if let Some(f) = self.final_series_format {
@@ -215,6 +222,10 @@ pub struct TournamentUpdate {
     #[serde(default)]
     pub exclude_from_leaderboard: Option<bool>,
     #[serde(default)]
+    pub require_steam_link: Option<bool>,
+    #[serde(default)]
+    pub min_rank: Patch<i64>,
+    #[serde(default)]
     pub is_test: Option<bool>,
     #[serde(default)]
     pub reminder_offsets: Patch<Vec<i64>>,
@@ -231,6 +242,9 @@ pub struct TournamentUpdate {
 impl TournamentUpdate {
     /// Validiert die gesetzten Felder und bereinigt vorhandene Offset-Listen.
     pub fn validated(mut self) -> Result<Self, String> {
+        if let Patch::Value(rank) = &self.min_rank {
+            check_min_rank(*rank)?;
+        }
         if let Some(v) = self.team_size {
             check_team_size(v)?;
         }
@@ -278,6 +292,8 @@ pub struct Tournament {
     pub tournament_mode_auto: bool,
     pub tournament_game_mode: TournamentGameMode,
     pub auto_lobby_enabled: bool,
+    pub require_steam_link: bool,
+    pub min_rank: Option<i64>,
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
@@ -372,6 +388,8 @@ pub struct TournamentDetailPublic {
     pub tournament_mode_auto: bool,
     pub tournament_game_mode: TournamentGameMode,
     pub auto_lobby_enabled: bool,
+    pub require_steam_link: bool,
+    pub min_rank: Option<i64>,
     pub created_by: String,
     pub created_at: String,
     pub updated_at: String,
@@ -387,6 +405,14 @@ pub struct TournamentDetailPublic {
     pub bracket_matches: Vec<PublicBracketMatch>,
     pub mini_groups: Vec<BracketMiniGroup>,
     pub signups: Vec<TournamentSignupPublic>,
+}
+
+fn check_min_rank(rank: i64) -> Result<(), String> {
+    if (1..=11).contains(&rank) {
+        Ok(())
+    } else {
+        Err("Ungültiger Mindestrang (erlaubt: 1 bis 11)".to_string())
+    }
 }
 
 pub const TEAM_SIZE_MAX: i64 = 20;

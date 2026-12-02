@@ -63,6 +63,8 @@ export interface Tournament {
   invite_window_start: string | null
   invite_window_end: string | null
   lobby_settings?: string | null
+  require_steam_link?: boolean
+  min_rank?: number | null
   exclude_from_leaderboard: boolean
   reminder_offsets: number[]
   start_reminder_offsets: number[]
@@ -395,6 +397,8 @@ export interface TournamentCreate {
   lobby_settings?: Record<string, unknown>
   tournament_game_mode?: TournamentGameMode
   auto_lobby_enabled?: boolean
+  require_steam_link?: boolean
+  min_rank?: number | null
   exclude_from_leaderboard?: boolean
   reminder_offsets?: number[]
   start_reminder_offsets?: number[]
@@ -426,6 +430,8 @@ export interface TournamentUpdate {
   invite_window_end?: string | null
   lobby_settings_preset?: LobbySettingsPreset
   lobby_settings?: Record<string, unknown>
+  require_steam_link?: boolean
+  min_rank?: number | null
   exclude_from_leaderboard?: boolean
   reminder_offsets?: number[]
   start_reminder_offsets?: number[]

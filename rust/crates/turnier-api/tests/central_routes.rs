@@ -2737,3 +2737,539 @@ async fn discord_session_renews_cookie_but_guest_does_not() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn signup_guards_cover_rank_link_guest_and_admin_override() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role"]).await;
+    let player = session(&ctx.pool, PLAYER_ID, "Player", &[]).await;
+    seed_consent(&ctx.pool, PLAYER_ID).await;
+    let tournament = seed_tournament(&ctx.pool, "Guard Cup", "registration", 4).await;
+    let team = seed_team(&ctx.pool, tournament, "Team", CAPTAIN_ID).await;
+    let application_team = seed_team(&ctx.pool, tournament, "Application team", LEADER_ID).await;
+    sqlx::query("UPDATE turnier.teams SET recruitment_status='application' WHERE id=$1")
+        .bind(application_team)
+        .execute(&ctx.pool)
+        .await
+        .expect("application recruitment");
+    let signup = format!("/api/tournaments/{tournament}/signup");
+    let edit = format!("/api/admin/tournaments/{tournament}");
+    for rank in [0, 12] {
+        let (status, response) = send_json(
+            &ctx.app,
+            Some(&admin),
+            Method::PUT,
+            &edit,
+            Some(json!({"min_rank": rank})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response["detail"],
+            "Ungültiger Mindestrang (erlaubt: 1 bis 11)"
+        );
+        let (status, _) = send_json(
+            &ctx.app,
+            Some(&admin),
+            Method::POST,
+            "/api/admin/tournaments",
+            Some(json!({"name":"Invalid", "min_rank": rank, "is_test": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, updated) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &edit,
+        Some(json!({"require_steam_link": true, "min_rank": 6})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["min_rank"], 6);
+    assert_eq!(updated["require_steam_link"], true);
+    sqlx::query("UPDATE turnier.tournaments SET is_test = false WHERE id = $1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("public detail fixture");
+    let (status, detail) = send_json(
+        &ctx.app,
+        None,
+        Method::GET,
+        &format!("/api/tournaments/{tournament}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["min_rank"], 6);
+    assert_eq!(detail["require_steam_link"], true);
+
+    sqlx::query("UPDATE turnier.tournaments SET is_test = true WHERE id = $1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("restore test mode");
+    let guest = turnier_auth::create_guest_session(&ctx.pool, -12345, "Guest", 1)
+        .await
+        .expect("guest session");
+    seed_consent(&ctx.pool, "-12345").await;
+    let (status, response) = send_json(&ctx.app, Some(&guest), Method::POST, &signup, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        response["detail"],
+        "Für dieses Turnier ist ein Discord-Login mit verknüpftem Steam-Konto erforderlich."
+    );
+
+    for (uri, body) in [
+        (signup.clone(), None),
+        (
+            format!("/api/tournaments/{tournament}/teams"),
+            Some(json!({"name":"New team"})),
+        ),
+        (
+            format!("/api/tournaments/{tournament}/teams/{team}/join"),
+            None,
+        ),
+        (
+            format!("/api/tournaments/{tournament}/teams/{application_team}/apply"),
+            None,
+        ),
+    ] {
+        let (status, response) = send_json(&ctx.app, Some(&player), Method::POST, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {response}");
+        assert_eq!(
+            response["detail"],
+            "Für dieses Turnier muss dein Steam-Konto mit Discord verknüpft und bestätigt sein."
+        );
+    }
+    sqlx::query("INSERT INTO core.users (discord_id) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(id(PLAYER_ID))
+        .execute(&ctx.pool)
+        .await
+        .expect("core user fixture");
+    sqlx::query("INSERT INTO core.steam_links (discord_id, steam_id, verified, primary_account, updated_at) VALUES ($1, '76561198000000001', false, true, now())")
+        .bind(id(PLAYER_ID)).execute(&ctx.pool).await.expect("unverified link");
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::POST, &signup, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE core.steam_links SET verified = true WHERE discord_id = $1")
+        .bind(id(PLAYER_ID))
+        .execute(&ctx.pool)
+        .await
+        .expect("verify link");
+    let (status, response) = send_json(&ctx.app, Some(&player), Method::POST, &signup, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(response["detail"], "Dein Deadlock-Rang konnte nicht ermittelt werden. Für dieses Turnier ist mindestens der Rang Emissary erforderlich.");
+    for (rank, expected) in [
+        (5, StatusCode::FORBIDDEN),
+        (6, StatusCode::CREATED),
+        (7, StatusCode::CREATED),
+    ] {
+        sqlx::query("UPDATE core.steam_links SET deadlock_rank = $2 WHERE discord_id = $1")
+            .bind(id(PLAYER_ID))
+            .bind(rank)
+            .execute(&ctx.pool)
+            .await
+            .expect("set tier");
+        let (status, response) =
+            send_json(&ctx.app, Some(&player), Method::POST, &signup, None).await;
+        assert_eq!(status, expected, "{response}");
+        if status == StatusCode::CREATED {
+            assert_eq!(
+                send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
+                    .await
+                    .0,
+                StatusCode::OK
+            );
+        } else {
+            assert_eq!(response["detail"], "Dein aktueller Rang (Ritualist) liegt unter dem erforderlichen Mindestrang (Emissary).");
+        }
+    }
+    sqlx::query("INSERT INTO core.steam_links (discord_id, steam_id, verified, primary_account, updated_at, deadlock_rank) VALUES ($1, '76561198000000002', true, false, now(), 11)")
+        .bind(id(PLAYER_ID)).execute(&ctx.pool).await.expect("secondary link");
+    sqlx::query(
+        "UPDATE core.steam_links SET deadlock_rank = 5 WHERE discord_id = $1 AND primary_account",
+    )
+    .bind(id(PLAYER_ID))
+    .execute(&ctx.pool)
+    .await
+    .expect("primary below threshold");
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::POST, &signup, None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE core.steam_links SET deadlock_rank = NULL WHERE discord_id = $1 AND primary_account")
+        .bind(id(PLAYER_ID)).execute(&ctx.pool).await.expect("missing primary tier");
+    sqlx::query("INSERT INTO turnier.rank_cache (discord_id, source, rank, rank_tier, rank_score, cached_at) VALUES ($1, 'test', 'Emissary', 6, 39, now()) ON CONFLICT (discord_id) DO UPDATE SET rank_tier=6, cached_at=now()")
+        .bind(id(PLAYER_ID)).execute(&ctx.pool).await.expect("cached rank");
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::POST, &signup, None)
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, response) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/signups"),
+        Some(json!({"name":"Admin guest"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{response}");
+    let admin_signup = response["id"].as_i64().expect("admin signup id");
+    let (status, assigned) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/teams/{team}/signups/assign"),
+        Some(json!({"signup_id":admin_signup})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+
+    let other_team = seed_team(&ctx.pool, tournament, "Other team", HELPER_ID).await;
+    let (status, moved) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/teams/{other_team}/members/move"),
+        Some(json!({"from_team_id":team,"discord_id": response["discord_id"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+
+    let (status, rank_only) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &edit,
+        Some(json!({"require_steam_link":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rank_only}");
+    assert_eq!(rank_only["min_rank"], 6);
+    sqlx::query("DELETE FROM core.steam_links WHERE discord_id=$1")
+        .bind(id(PLAYER_ID))
+        .execute(&ctx.pool)
+        .await
+        .expect("remove link fixture");
+    let (status, response) = send_json(&ctx.app, Some(&guest), Method::POST, &signup, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(response["detail"], "Für dieses Turnier ist ein Discord-Login erforderlich, damit dein Deadlock-Rang geprüft werden kann.");
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::POST, &signup, None)
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE turnier.rank_cache SET cached_at = now() - ($2::bigint * interval '1 second') WHERE discord_id=$1")
+        .bind(id(PLAYER_ID))
+        .bind(Config::default().steam.rank_cache_seconds as i64 + 1)
+        .execute(&ctx.pool)
+        .await
+        .expect("expire cached rank");
+    let (status, response) = send_json(&ctx.app, Some(&player), Method::POST, &signup, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    assert_eq!(response["detail"], "Dein Deadlock-Rang konnte nicht ermittelt werden. Für dieses Turnier ist mindestens der Rang Emissary erforderlich.");
+
+    let (status, link_only) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &edit,
+        Some(json!({"require_steam_link":true,"min_rank":null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{link_only}");
+    sqlx::query("DELETE FROM turnier.rank_cache WHERE discord_id=$1")
+        .bind(id(PLAYER_ID))
+        .execute(&ctx.pool)
+        .await
+        .expect("remove cached rank fixture");
+    sqlx::query("INSERT INTO core.steam_links (discord_id, steam_id, verified, primary_account) VALUES ($1,'76561198000000003',true,true)")
+        .bind(id(PLAYER_ID)).execute(&ctx.pool).await.expect("verified link without rank");
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::POST, &signup, None)
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, updated) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &edit,
+        Some(json!({"min_rank":null,"require_steam_link":false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert!(updated["min_rank"].is_null());
+    assert_eq!(updated["require_steam_link"], false);
+    let (status, created) = send_json(
+        &ctx.app, Some(&admin), Method::POST, "/api/admin/tournaments",
+        Some(json!({"name":"New guarded cup","require_steam_link":true,"min_rank":11,"is_test":true})),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["require_steam_link"], true);
+    assert_eq!(created["min_rank"], 11);
+}
+
+#[tokio::test]
+async fn signup_guards_do_not_disclose_applicant_requirements_after_captain_change() {
+    let ctx = setup().await;
+    let captain = session(&ctx.pool, CAPTAIN_ID, "Captain", &[]).await;
+    let outsider = session(&ctx.pool, PLAYER_ID, "Player", &[]).await;
+    let tournament = seed_tournament(&ctx.pool, "Guarded application", "registration", 4).await;
+    let team = seed_team(&ctx.pool, tournament, "Team", CAPTAIN_ID).await;
+    seed_member(&ctx.pool, team, PLAYER_ID).await;
+    seed_signup(&ctx.pool, tournament, APPLICANT_ID, "Applicant").await;
+    seed_team_edges(&ctx.pool, tournament, team).await;
+    sqlx::query("UPDATE turnier.tournaments SET require_steam_link=true, min_rank=6 WHERE id=$1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("activate guards");
+    let application: i64 = sqlx::query_scalar(
+        "SELECT id FROM turnier.team_applications WHERE team_id=$1 AND discord_id=$2",
+    )
+    .bind(team)
+    .bind(id(APPLICANT_ID))
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("application");
+    let uri =
+        format!("/api/tournaments/{tournament}/teams/{team}/applications/{application}/accept");
+    let (status, body) = send_json(&ctx.app, Some(&outsider), Method::POST, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["detail"],
+        "Nur Captain oder Mod dürfen diese Aktion ausführen"
+    );
+
+    let mut held = ctx.pool.begin().await.expect("held tournament transaction");
+    public_helpers::lock_tournament_or_404(&mut held, tournament)
+        .await
+        .expect("lock tournament");
+    let app = ctx.app.clone();
+    let request =
+        tokio::spawn(
+            async move { send_json(&app, Some(&captain), Method::POST, &uri, None).await },
+        );
+    wait_for_unique_lock(&ctx.pool, r#"turnier."tournaments""#).await;
+    sqlx::query("UPDATE turnier.teams SET captain_discord_id=$2 WHERE id=$1")
+        .bind(team)
+        .bind(id(PLAYER_ID))
+        .execute(&mut *held)
+        .await
+        .expect("change captain");
+    sqlx::query("UPDATE turnier.team_members SET role = CASE WHEN discord_id=$2 THEN 'captain' ELSE 'member' END WHERE team_id=$1")
+        .bind(team)
+        .bind(id(PLAYER_ID))
+        .execute(&mut *held)
+        .await
+        .expect("change member roles");
+    held.commit().await.expect("commit captain change");
+
+    let (status, body) = request.await.expect("application request");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["detail"],
+        "Nur Captain oder Mod dürfen diese Aktion ausführen"
+    );
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM turnier.team_applications WHERE id=$1")
+            .bind(application)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("application status");
+    assert_eq!(status, "pending");
+}
+
+#[tokio::test]
+async fn signup_guards_recheck_invitation_status_before_requirements() {
+    let ctx = setup().await;
+    let invited = session(&ctx.pool, INVITED_ID, "Invited", &[]).await;
+    let tournament = seed_tournament(&ctx.pool, "Guarded invitation", "registration", 4).await;
+    let team = seed_team(&ctx.pool, tournament, "Team", CAPTAIN_ID).await;
+    seed_signup(&ctx.pool, tournament, INVITED_ID, "Invited").await;
+    seed_team_edges(&ctx.pool, tournament, team).await;
+    sqlx::query("UPDATE turnier.tournaments SET require_steam_link=true WHERE id=$1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("activate guard");
+    let invitation: i64 = sqlx::query_scalar(
+        "SELECT id FROM turnier.team_invitations WHERE tournament_id=$1 AND discord_id=$2",
+    )
+    .bind(tournament)
+    .bind(id(INVITED_ID))
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("invitation");
+    let uri = format!("/api/tournaments/{tournament}/invitations/{invitation}/accept");
+    let mut held = ctx.pool.begin().await.expect("held tournament transaction");
+    public_helpers::lock_tournament_or_404(&mut held, tournament)
+        .await
+        .expect("lock tournament");
+    let app = ctx.app.clone();
+    let request =
+        tokio::spawn(
+            async move { send_json(&app, Some(&invited), Method::POST, &uri, None).await },
+        );
+    wait_for_unique_lock(&ctx.pool, r#"turnier."tournaments""#).await;
+    sqlx::query("UPDATE turnier.team_invitations SET status='rejected' WHERE id=$1")
+        .bind(invitation)
+        .execute(&mut *held)
+        .await
+        .expect("reject invitation");
+    held.commit().await.expect("commit invitation rejection");
+
+    let (status, body) = request.await.expect("invitation request");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["detail"], "Einladung ist nicht mehr offen");
+}
+
+#[tokio::test]
+async fn signup_guards_recheck_pending_and_autoaccepted_team_entries() {
+    let ctx = setup().await;
+    let captain = session(&ctx.pool, CAPTAIN_ID, "Captain", &[]).await;
+    let invited = session(&ctx.pool, INVITED_ID, "Invited", &[]).await;
+    let tournament = seed_tournament(&ctx.pool, "Guarded invite", "registration", 4).await;
+    let team = seed_team(&ctx.pool, tournament, "Team", CAPTAIN_ID).await;
+    let signup = seed_signup(&ctx.pool, tournament, INVITED_ID, "Invited").await;
+    seed_team_edges(&ctx.pool, tournament, team).await;
+    seed_profile(&ctx.pool, INVITED_ID, true).await;
+    sqlx::query("UPDATE turnier.tournaments SET require_steam_link=true WHERE id=$1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("activate guard");
+    let invitation: i64 = sqlx::query_scalar(
+        "SELECT id FROM turnier.team_invitations WHERE tournament_id=$1 AND discord_id=$2",
+    )
+    .bind(tournament)
+    .bind(id(INVITED_ID))
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("invitation");
+    let application: i64 = sqlx::query_scalar(
+        "SELECT id FROM turnier.team_applications WHERE team_id=$1 AND discord_id=$2",
+    )
+    .bind(team)
+    .bind(id(APPLICANT_ID))
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("application");
+    let captain_message = "Der ausgewählte Spieler erfüllt die Turnier-Anforderungen nicht: Sein Steam-Konto ist nicht mit Discord verknüpft und bestätigt.";
+    let captain_uris = [
+        format!("/api/tournaments/{tournament}/teams/{team}/applications/{application}/accept"),
+        format!("/api/tournaments/{tournament}/teams/{team}/invite-by-signup/{signup}"),
+    ];
+    let (status, response) = send_json(
+        &ctx.app,
+        Some(&invited),
+        Method::POST,
+        &format!("/api/tournaments/{tournament}/invitations/{invitation}/accept"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    assert_eq!(
+        response["detail"],
+        "Für dieses Turnier muss dein Steam-Konto mit Discord verknüpft und bestätigt sein."
+    );
+    for uri in &captain_uris {
+        let (status, response) = send_json(&ctx.app, Some(&captain), Method::POST, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {response}");
+        assert_eq!(response["detail"], captain_message);
+    }
+    sqlx::query("UPDATE turnier.tournaments SET require_steam_link=false, min_rank=6 WHERE id=$1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("rank-only guard");
+    for uri in &captain_uris {
+        let (status, response) = send_json(&ctx.app, Some(&captain), Method::POST, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {response}");
+        assert_eq!(response["detail"], "Der ausgewählte Spieler erfüllt die Turnier-Anforderungen nicht: Sein Deadlock-Rang konnte nicht ermittelt werden (erforderlich: mindestens Emissary).");
+    }
+    for participant in [INVITED_ID, APPLICANT_ID] {
+        sqlx::query("INSERT INTO turnier.rank_cache (discord_id, source, rank, rank_tier, rank_score, cached_at) VALUES ($1, 'test', 'Ritualist', 5, 32, now()) ON CONFLICT (discord_id) DO UPDATE SET rank_tier=5, cached_at=now()")
+            .bind(id(participant))
+            .execute(&ctx.pool)
+            .await
+            .expect("below-threshold cached rank");
+    }
+    for uri in &captain_uris {
+        let (status, response) = send_json(&ctx.app, Some(&captain), Method::POST, uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {response}");
+        assert_eq!(response["detail"], "Der ausgewählte Spieler erfüllt die Turnier-Anforderungen nicht: Sein aktueller Rang (Ritualist) liegt unter dem erforderlichen Mindestrang (Emissary).");
+    }
+    let guest_signup = seed_signup(&ctx.pool, tournament, "-12345", "Guest").await;
+    seed_profile(&ctx.pool, "-12345", true).await;
+    let guest_application: i64 = sqlx::query_scalar(
+        "INSERT INTO turnier.team_applications (team_id, discord_id, discord_name, status, created_at) VALUES ($1, -12345, 'Guest', 'pending', now()) RETURNING id",
+    )
+    .bind(team)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("guest application");
+    for uri in [
+        format!(
+            "/api/tournaments/{tournament}/teams/{team}/applications/{guest_application}/accept"
+        ),
+        format!("/api/tournaments/{tournament}/teams/{team}/invite-by-signup/{guest_signup}"),
+    ] {
+        let (status, response) =
+            send_json(&ctx.app, Some(&captain), Method::POST, &uri, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {response}");
+        assert_eq!(response["detail"], "Der ausgewählte Spieler kann nicht aufgenommen werden, da für dieses Turnier ein Discord-Login erforderlich ist.");
+    }
+    let members: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM turnier.team_members WHERE team_id=$1")
+            .bind(team)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("member count");
+    assert_eq!(members, 1);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM turnier.team_invitations WHERE id=$1")
+            .bind(invitation)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("invite status");
+    assert_eq!(status, "pending");
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM turnier.team_applications WHERE id=$1")
+            .bind(application)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("application status");
+    assert_eq!(status, "pending");
+}

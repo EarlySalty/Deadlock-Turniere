@@ -1,3 +1,4 @@
+import { RANK_NAMES } from '@/lib/rankLabel'
 import DateTimeInput from '@/components/ui/DateTimeInput'
 import ChoiceCards from './ChoiceCards'
 import Field from './Field'
@@ -19,6 +20,21 @@ export default function SpecialSettingsFields({
 
   return (
     <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="flex items-center gap-3">
+          <input type="checkbox" checked={value.requireSteamLink ?? false}
+            onChange={(event) => update({ requireSteamLink: event.target.checked })}
+            className="h-4 w-4 accent-primary" />
+          Steam-Verknüpfung erforderlich
+        </label>
+        <Field id={`${idPrefix}-min-rank`} label="Mindestrang">
+          <select id={`${idPrefix}-min-rank`} className={INPUT_CLASS} value={value.minRank ?? ''}
+            onChange={(event) => update({ minRank: event.target.value === '' ? null : Number(event.target.value) })}>
+            <option value="">Kein Mindestrang</option>
+            {RANK_NAMES.map((rank, index) => <option key={rank} value={index + 1}>{rank}</option>)}
+          </select>
+        </Field>
+      </div>
       <ChoiceCards
         name={`${idPrefix}-invite-mode`}
         legend="Teambildung durch Spieler"

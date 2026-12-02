@@ -84,6 +84,15 @@ async fn solo_signup(
     )
     .await?;
 
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        user_discord_id,
+        helpers::GuardActor::SelfUser,
+        state.config.steam.rank_cache_seconds as i64,
+    )
+    .await?;
+
     helpers::insert_signup(
         &mut tx,
         tournament_id,

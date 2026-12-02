@@ -175,6 +175,14 @@ async fn invite_to_team_by_signup(
     };
 
     if auto_accept {
+        helpers::check_signup_requirements(
+            &mut tx,
+            tournament_id,
+            signup.discord_id,
+            helpers::GuardActor::TargetPlayer,
+            state.config.steam.rank_cache_seconds as i64,
+        )
+        .await?;
         let rank = RankInput {
             steam_id: signup.steam_id.clone(),
             rank: signup.rank.clone(),
@@ -379,6 +387,14 @@ async fn accept_team_invitation(
     )
     .await?;
     helpers::ensure_user_not_in_tournament_team(&mut *tx, tournament_id, &user.discord_id).await?;
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        user_discord_id,
+        helpers::GuardActor::SelfUser,
+        state.config.steam.rank_cache_seconds as i64,
+    )
+    .await?;
 
     helpers::add_user_to_team(
         &mut tx,
@@ -492,6 +508,15 @@ async fn apply_to_team(
             ));
         }
     }
+
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        user_discord_id,
+        helpers::GuardActor::SelfUser,
+        state.config.steam.rank_cache_seconds as i64,
+    )
+    .await?;
 
     if let Some((id, _)) = existing {
         sqlx::query(
@@ -662,6 +687,14 @@ async fn accept_team_application(
         helpers::reserve_seat(&mut *tx, team_id, t.team_size, t.bench_slots, request).await?;
     helpers::ensure_user_not_in_tournament_team(&mut *tx, tournament_id, &application_discord_id)
         .await?;
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        application.discord_id,
+        helpers::GuardActor::TargetPlayer,
+        state.config.steam.rank_cache_seconds as i64,
+    )
+    .await?;
 
     helpers::add_user_to_team(
         &mut tx,

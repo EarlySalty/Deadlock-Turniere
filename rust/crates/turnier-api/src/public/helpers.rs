@@ -841,6 +841,8 @@ pub fn tournament_from_row(row: &sqlx::postgres::PgRow) -> WebResult<Tournament>
         tournament_mode_auto: row.try_get("tournament_mode_auto")?,
         tournament_game_mode: row.try_get("tournament_game_mode")?,
         auto_lobby_enabled: row.try_get("auto_lobby_enabled")?,
+        require_steam_link: row.try_get("require_steam_link")?,
+        min_rank: row.try_get::<Option<i32>, _>("min_rank")?.map(i64::from),
         created_by: db::discord_id_to_string(row.try_get("created_by")?),
         created_at: db::ts_to_string(row.try_get("created_at")?),
         updated_at: db::ts_to_string(row.try_get("updated_at")?),
@@ -909,6 +911,8 @@ pub fn build_detail_public(
         tournament_mode_auto: t.tournament_mode_auto,
         tournament_game_mode: t.tournament_game_mode,
         auto_lobby_enabled: t.auto_lobby_enabled,
+        require_steam_link: t.require_steam_link,
+        min_rank: t.min_rank,
         created_by: t.created_by,
         created_at: t.created_at,
         updated_at: t.updated_at,
@@ -996,6 +1000,94 @@ fn tournament_guard_from_row(row: Option<sqlx::postgres::PgRow>) -> WebResult<To
         invite_window_end: db::opt_ts_to_string(row.try_get("invite_window_end")?),
         is_test: row.try_get("is_test")?,
     })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GuardActor {
+    SelfUser,
+    TargetPlayer,
+}
+
+pub(crate) async fn check_signup_requirements(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    tournament_id: i64,
+    participant_id: i64,
+    actor: GuardActor,
+    rank_cache_seconds: i64,
+) -> WebResult<()> {
+    let (require_steam_link, min_rank): (bool, Option<i32>) = sqlx::query_as(
+        "SELECT require_steam_link, min_rank FROM turnier.tournaments WHERE id = $1 FOR UPDATE",
+    )
+    .bind(tournament_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| WebError::not_found("Turnier nicht gefunden"))?;
+    let min_rank = min_rank.map(i64::from);
+    if !require_steam_link && min_rank.is_none() {
+        return Ok(());
+    }
+    if participant_id < 0 {
+        return Err(WebError::forbidden(match actor {
+            GuardActor::TargetPlayer => "Der ausgewählte Spieler kann nicht aufgenommen werden, da für dieses Turnier ein Discord-Login erforderlich ist.",
+            GuardActor::SelfUser if require_steam_link => "Für dieses Turnier ist ein Discord-Login mit verknüpftem Steam-Konto erforderlich.",
+            GuardActor::SelfUser => "Für dieses Turnier ist ein Discord-Login erforderlich, damit dein Deadlock-Rang geprüft werden kann.",
+        }));
+    }
+    let linked: bool = if require_steam_link {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM core.steam_links WHERE discord_id = $1 AND verified = true)")
+            .bind(participant_id)
+            .fetch_one(&mut **tx)
+            .await?
+    } else {
+        true
+    };
+    if !linked {
+        return Err(WebError::forbidden(match actor {
+            GuardActor::SelfUser => "Für dieses Turnier muss dein Steam-Konto mit Discord verknüpft und bestätigt sein.",
+            GuardActor::TargetPlayer => "Der ausgewählte Spieler erfüllt die Turnier-Anforderungen nicht: Sein Steam-Konto ist nicht mit Discord verknüpft und bestätigt.",
+        }));
+    }
+    if let Some(required) = min_rank {
+        let tier: Option<i64> = sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT deadlock_rank::bigint FROM core.steam_links WHERE discord_id = $1 AND verified = true ORDER BY primary_account DESC, updated_at DESC NULLS LAST, steam_id ASC LIMIT 1",
+        )
+        .bind(participant_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .flatten()
+        .filter(|rank| (1..=11).contains(rank));
+        let tier = match tier {
+            Some(tier) => Some(tier),
+            None => sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT rank_tier::bigint FROM turnier.rank_cache WHERE discord_id = $1 AND cached_at > now() - ($2::bigint * interval '1 second')",
+            )
+            .bind(participant_id)
+            .bind(rank_cache_seconds)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten()
+            .filter(|rank| (1..=11).contains(rank)),
+        };
+        check_required_rank(required, tier, actor)?;
+    }
+    Ok(())
+}
+
+fn check_required_rank(required: i64, tier: Option<i64>, actor: GuardActor) -> WebResult<()> {
+    let required_name = turnier_steam::rank_name_for_tier(required)
+        .ok_or_else(|| WebError::bad_request("Ungültiger Mindestrang (erlaubt: 1 bis 11)"))?;
+    let current_name = tier.and_then(turnier_steam::rank_name_for_tier)
+        .ok_or_else(|| WebError::forbidden(match actor {
+            GuardActor::SelfUser => format!("Dein Deadlock-Rang konnte nicht ermittelt werden. Für dieses Turnier ist mindestens der Rang {required_name} erforderlich."),
+            GuardActor::TargetPlayer => format!("Der ausgewählte Spieler erfüllt die Turnier-Anforderungen nicht: Sein Deadlock-Rang konnte nicht ermittelt werden (erforderlich: mindestens {required_name})."),
+        }))?;
+    if tier.is_some_and(|tier| tier < required) {
+        return Err(WebError::forbidden(match actor {
+            GuardActor::SelfUser => format!("Dein aktueller Rang ({current_name}) liegt unter dem erforderlichen Mindestrang ({required_name})."),
+            GuardActor::TargetPlayer => format!("Der ausgewählte Spieler erfüllt die Turnier-Anforderungen nicht: Sein aktueller Rang ({current_name}) liegt unter dem erforderlichen Mindestrang ({required_name})."),
+        }));
+    }
+    Ok(())
 }
 
 /// Eine Team-Stammzeile für Guards.
@@ -1837,6 +1929,8 @@ mod tests {
             invite_window_end: None,
             lobby_settings: None,
             exclude_from_leaderboard: false,
+            require_steam_link: false,
+            min_rank: None,
             reminder_offsets: Vec::new(),
             start_reminder_offsets: Vec::new(),
             match_objective: "auto".into(),

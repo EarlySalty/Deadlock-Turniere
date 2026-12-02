@@ -112,6 +112,14 @@ async fn create_team(
         user.discord_name.as_deref(),
     )
     .await?;
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        user_discord_id,
+        helpers::GuardActor::SelfUser,
+        state.config.steam.rank_cache_seconds as i64,
+    )
+    .await?;
     let team_id = helpers::insert_team(
         &mut tx,
         tournament_id,
@@ -202,7 +210,7 @@ async fn join_team(
     )
     .await?;
 
-    if let Some((_, old_team_id, captain_discord_id)) = existing {
+    let dissolve_old_team = if let Some((_, old_team_id, captain_discord_id)) = existing {
         let is_captain = user_discord_id == captain_discord_id;
         let old_member_count = helpers::count_team_members(&mut *tx, old_team_id).await?;
 
@@ -211,8 +219,21 @@ async fn join_team(
                 "Übergib zuerst die Captain-Rolle oder löse das Team auf",
             ));
         }
+        is_captain && old_member_count == 1
+    } else {
+        false
+    };
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        user_discord_id,
+        helpers::GuardActor::SelfUser,
+        state.config.steam.rank_cache_seconds as i64,
+    )
+    .await?;
 
-        if is_captain && old_member_count == 1 {
+    if let Some((_, old_team_id, _)) = existing {
+        if dissolve_old_team {
             // Mitglied-Daten VOR dem Löschen sichern.
             let old_captain: Option<OldMemberRow> = sqlx::query_as(
                 r#"SELECT discord_name, steam_id, rank, rank_score

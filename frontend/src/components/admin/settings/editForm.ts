@@ -61,6 +61,8 @@ export function initialEditState(tournament: Tournament): EditState {
       inviteWindowStart: toLocalInput(tournament.invite_window_start),
       inviteWindowEnd: toLocalInput(tournament.invite_window_end),
       noShowGrace: tournament.no_show_grace_minutes,
+      requireSteamLink: tournament.require_steam_link ?? false,
+      minRank: tournament.min_rank ?? null,
       excludeFromLeaderboard: tournament.exclude_from_leaderboard,
     },
     gameRules: {
@@ -89,6 +91,8 @@ function specialPayload(special: SpecialSettingsState, tournament: Tournament): 
     invite_window_start: windowBoundPayload(windowed, special.inviteWindowStart, tournament.invite_window_start),
     invite_window_end: windowBoundPayload(windowed, special.inviteWindowEnd, tournament.invite_window_end),
     no_show_grace_minutes: special.noShowGrace,
+    require_steam_link: special.requireSteamLink ?? false,
+    min_rank: special.minRank ?? null,
     exclude_from_leaderboard: special.excludeFromLeaderboard,
   }
 }

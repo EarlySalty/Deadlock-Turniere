@@ -27,6 +27,7 @@ import {
 import { saveTeamBuilder, type SaveContext } from '@/components/admin/teamBuilderSave'
 import { readDraft, writeDraft } from '@/components/admin/teamBuilderDrafts'
 import { useAddAdminSignupByName, useDeleteAdminSignup } from '@/hooks/useTournament'
+import ParticipantManager from '@/components/admin/ParticipantManager'
 import ParticipantMarks from '@/components/admin/ParticipantMarks'
 import type { Team, TournamentSignup } from '@/types/tournament'
 import { pluralWord, pluralize } from '@/lib/countLabel'
@@ -39,6 +40,8 @@ interface TeamBuilderPanelProps {
   signups: TournamentSignup[]
   checkedInIds: string[]
   canAddPlayers: boolean
+  replacementsOpen: boolean
+  soloOnly: boolean
 }
 
 const DRAG_TYPE = 'text/plain'
@@ -262,7 +265,8 @@ function MemberSlot({
   onSelect,
   onPlace,
   onCaptain,
-}: Pick<TeamCardProps, 'team' | 'onSelect' | 'onPlace' | 'onCaptain'> & { player: BuilderPlayer; selected: boolean }) {
+  isBench,
+}: Pick<TeamCardProps, 'team' | 'onSelect' | 'onPlace' | 'onCaptain'> & { player: BuilderPlayer; selected: boolean; isBench: boolean }) {
   const isCaptain = team.captainId === player.discordId
   return (
     <li className="flex min-w-0 items-center gap-1 rounded-lg bg-background/35 p-1">
@@ -278,6 +282,7 @@ function MemberSlot({
       </button>
       <div className="min-w-0 flex-1">
         <PlayerChip player={player} selected={selected} onSelect={onSelect} compact />
+        {isBench && <span className="text-xs text-muted" title="Gespeicherte Aufstellung">Ersatz</span>}
       </div>
       <button
         type="button"
@@ -321,6 +326,7 @@ function TeamCard(props: TeamCardProps) {
             key={player.discordId}
             team={team}
             player={player}
+            isBench={serverBench.has(`${team.key}|${player.discordId}`)}
             selected={selectedId === player.discordId}
             onSelect={onSelect}
             onPlace={onPlace}
@@ -513,6 +519,8 @@ export default function TeamBuilderPanel({
   signups,
   checkedInIds,
   canAddPlayers,
+  replacementsOpen,
+  soloOnly,
 }: TeamBuilderPanelProps) {
   const capacity = teamSize + benchSlots
   const serverBench = useMemo(
@@ -545,7 +553,7 @@ export default function TeamBuilderPanel({
   const addSignup = useAddAdminSignupByName(tournamentId)
 
   const removePlayer = (player: BuilderPlayer) => {
-    if (saving || deleteSignup.isPending || player.signupId === null) return
+    if (saving || changeCount > 0 || deleteSignup.isPending || player.signupId === null) return
     if (!window.confirm(`${player.name} aus dem Turnier entfernen? Anmeldung und Check-in werden gelöscht.`)) return
     setNotice(null)
     deleteSignup.mutate(
@@ -712,8 +720,8 @@ export default function TeamBuilderPanel({
           <PoolColumn
             pool={view.pool}
             selectedId={selectedId}
-            removing={deleteSignup.isPending}
-            canAddPlayers={canAddPlayers}
+            removing={deleteSignup.isPending || changeCount > 0}
+            canAddPlayers={canAddPlayers && changeCount === 0}
             onSelect={select}
             onPlace={place}
             onRemove={removePlayer}
@@ -756,6 +764,24 @@ export default function TeamBuilderPanel({
           {saving ? 'Speichert …' : 'Speichern'}
         </Button>
       </div>
+      <details className="min-w-0 rounded-xl border border-border bg-card/40">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-foreground hover:text-primary">
+          Weitere Teamaktionen (Solo-Balance, Löschen, Recruiting, Ersatzspieler)
+        </summary>
+        {saving || changeCount > 0 ? (
+          <p className="px-4 pb-4 text-sm text-muted">Speichere oder verwirf zuerst die offenen Änderungen.</p>
+        ) : (
+          <ParticipantManager
+            tournamentId={tournamentId}
+            replacementsOpen={replacementsOpen}
+            teamSize={teamSize}
+            benchSlots={benchSlots}
+            teams={teams}
+            signups={signups}
+            soloOnly={soloOnly}
+          />
+        )}
+      </details>
     </Card>
   )
 }
