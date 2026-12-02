@@ -261,13 +261,7 @@ impl RankCache {
     }
 
     fn remaining_ttl(&self, seconds: f64) -> Option<Duration> {
-        if !seconds.is_finite() || seconds <= 0.0 {
-            return None;
-        }
-        Duration::try_from_secs_f64(seconds)
-            .ok()
-            .map(|duration| duration.min(self.ttl))
-            .filter(|duration| !duration.is_zero())
+        clamp_remaining_ttl(seconds, self.ttl)
     }
 
     fn evict_memory(&self, discord_id: &str) {
@@ -290,5 +284,34 @@ impl RankCache {
                 },
             );
         }
+    }
+}
+
+fn clamp_remaining_ttl(seconds: f64, max_ttl: Duration) -> Option<Duration> {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(seconds)
+        .ok()
+        .map(|duration| duration.min(max_ttl))
+        .filter(|duration| !duration.is_zero())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_remaining_ttl_caps_and_rejects_expired_values() {
+        let max_ttl = Duration::from_secs(3600);
+        assert_eq!(
+            clamp_remaining_ttl(120.5, max_ttl),
+            Some(Duration::from_secs_f64(120.5))
+        );
+        assert_eq!(clamp_remaining_ttl(7200.0, max_ttl), Some(max_ttl));
+        assert_eq!(clamp_remaining_ttl(0.0, max_ttl), None);
+        assert_eq!(clamp_remaining_ttl(-5.0, max_ttl), None);
+        assert_eq!(clamp_remaining_ttl(f64::NAN, max_ttl), None);
+        assert_eq!(clamp_remaining_ttl(f64::INFINITY, max_ttl), None);
     }
 }

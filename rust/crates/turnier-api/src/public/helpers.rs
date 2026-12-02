@@ -1016,20 +1016,31 @@ pub(crate) async fn resolve_fallback_rank_tier(
     if participant_id <= 0 {
         return Ok(None);
     }
-    let min_rank: Option<i32> =
+    let min_rank: Option<Option<i32>> =
         sqlx::query_scalar("SELECT min_rank FROM turnier.tournaments WHERE id = $1")
             .bind(tournament_id)
-            .fetch_one(&state.pool)
+            .fetch_optional(&state.pool)
             .await?;
-    if min_rank.is_none() {
+    if !matches!(min_rank, Some(Some(_))) {
         return Ok(None);
     }
-    Ok(state
+    let profile = match state
         .rank_resolver
         .fresh_rank_profile(&participant_id.to_string())
         .await
-        .ok()
-        .flatten()
+    {
+        Ok(profile) => profile,
+        Err(err) => {
+            tracing::warn!(
+                tournament_id,
+                participant_id,
+                error = %err,
+                "fresh rank lookup failed for signup guard"
+            );
+            None
+        }
+    };
+    Ok(profile
         .and_then(|profile| profile.rank_tier)
         .filter(|tier| (1..=11).contains(tier)))
 }

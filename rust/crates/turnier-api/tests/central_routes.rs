@@ -2608,6 +2608,13 @@ impl turnier_steam::RankResolver for DiscordDownResolver {
         Err(turnier_steam::SteamError::DiscordHttp("down".into()))
     }
 
+    async fn fresh_rank_profile(
+        &self,
+        _discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<turnier_core::RankProfile>> {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
     async fn rank_profiles(
         &self,
         _discord_ids: &[String],

@@ -22,9 +22,7 @@ const REFRESH_QUEUE_LIMIT: usize = 256;
 pub trait RankResolver: Send + Sync {
     async fn rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>>;
 
-    async fn fresh_rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>> {
-        self.rank_profile(discord_id).await
-    }
+    async fn fresh_rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>>;
 
     async fn rank_profiles(
         &self,
