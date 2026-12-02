@@ -224,6 +224,9 @@ async fn create_tournament(
 
     let mut tx = state.pool.begin().await?;
     turnier_scheduler::acquire_tournament_schedule_lock(&mut tx).await?;
+    if let Some(preset_id) = body.preset_id {
+        ensure_quick_preset(&mut tx, preset_id).await?;
+    }
 
     let tournament_id: i64 = sqlx::query_scalar(
         r#"INSERT INTO turnier."tournaments"
@@ -233,12 +236,13 @@ async fn create_tournament(
           auto_lobby_enabled, exclude_from_leaderboard, is_test, reminder_offsets, rules,
           series_format, final_series_format, match_objective, no_show_grace_minutes,
           start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots, require_steam_link, min_rank,
-          team_formation, match_format, captain_pick_seconds, discord_mirror)
+          team_formation, match_format, captain_pick_seconds, discord_mirror, preset_id)
          VALUES ($1, 'draft', $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::timestamptz,
                  $8::timestamptz, $9::timestamptz, $10, now(), now(), $11,
                  $12::timestamptz, $13::timestamptz, $14, $15, $16, $17, $18,
-                 $19, $20, $21, $22, $23, $24, $25, $26, 'manual', $27, $28, $29, $30,
-                 $31, $32, $33, $34)
+                 $19, $20, $21, $22, $23, $24, $25, $26,
+                 CASE WHEN $35::BIGINT IS NULL THEN 'manual' ELSE 'quick_preset' END,
+                 $27, $28, $29, $30, $31, $32, $33, $34, $35)
          RETURNING id"#,
     )
     .bind(&body.name)
@@ -278,6 +282,7 @@ async fn create_tournament(
     .bind(body.match_format)
     .bind(body.captain_pick_seconds as i32)
     .bind(body.discord_mirror)
+    .bind(body.preset_id)
     .fetch_one(&mut *tx)
     .await?;
     ensure_registration_window(&mut tx, tournament_id).await?;
@@ -320,6 +325,16 @@ async fn create_tournament(
     }
 
     Ok((StatusCode::CREATED, Json(dto)))
+}
+
+async fn ensure_quick_preset(conn: &mut sqlx::PgConnection, preset_id: i64) -> WebResult<()> {
+    let preset = turnier_automatik::quick::get_quick(conn, preset_id).await?;
+    if preset.is_some_and(|preset| preset.active) {
+        return Ok(());
+    }
+    Err(WebError::bad_request(
+        "Diese Vorlage gibt es nicht oder sie ist deaktiviert.",
+    ))
 }
 
 struct PugSettingsPatch {

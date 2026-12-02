@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use sha2_min::Sha256;
 use sqlx::{FromRow, Postgres, Row, Transaction};
 use turnier_core::{
-    discord_id_to_string, now_utc, BracketFormat, InviteMode, RecruitmentStatus, TeamRole,
-    TournamentMode, TournamentStatus,
+    discord_id_to_string, now_utc, BracketFormat, InviteMode, MatchFormat, RecruitmentStatus,
+    TeamFormation, TeamRole, TournamentMode, TournamentStatus,
 };
 use turnier_steam::RankResolver;
 
@@ -610,6 +610,8 @@ pub struct FinalizeCheckinResult {
     pub advanced_to_group_phase: Option<bool>,
     pub advanced_to_bracket: Option<bool>,
     pub entered_status: Option<TournamentStatus>,
+    pub team_formation: TeamFormation,
+    pub waitlist: Vec<SoloPlayer>,
 }
 
 #[derive(Debug, Clone)]
@@ -795,6 +797,204 @@ fn snapshot_token_for_formation(base: String, fill_from_solos: bool) -> String {
     hasher.finalize_hex()
 }
 
+fn snapshot_token_for_scores(
+    base: String,
+    formation: TeamFormation,
+    match_format: MatchFormat,
+    pool: &[SignupData],
+    rank_scores: &HashMap<i64, i64>,
+) -> String {
+    if !uses_rank_scores(formation) {
+        return base;
+    }
+    let mut scores: Vec<(i64, Option<i64>)> = pool
+        .iter()
+        .map(|signup| {
+            (
+                signup.discord_id,
+                rank_scores.get(&signup.discord_id).copied(),
+            )
+        })
+        .collect();
+    scores.sort_unstable();
+    let payload = serde_json::json!({
+        "formation": formation,
+        "match_format": match_format,
+        "scores": scores,
+    });
+    let mut hasher = Sha256::new();
+    hasher.update(base.as_bytes());
+    hasher.update(payload.to_string().as_bytes());
+    hasher.finalize_hex()
+}
+
+fn uses_rank_scores(formation: TeamFormation) -> bool {
+    matches!(formation, TeamFormation::Auto | TeamFormation::CaptainPick)
+}
+
+fn surviving_team_count(
+    team_order: &[i64],
+    team_states: &HashMap<i64, Vec<MemberData>>,
+    checked_in_ids: &HashSet<i64>,
+) -> usize {
+    team_order
+        .iter()
+        .filter(|team_id| {
+            team_states.get(team_id).is_some_and(|kept| {
+                starter_count(kept) > 0
+                    || kept.iter().any(|m| checked_in_ids.contains(&m.discord_id))
+            })
+        })
+        .count()
+}
+
+fn balanced_team_count(
+    match_format: MatchFormat,
+    surviving: usize,
+    pool_len: usize,
+    team_size: usize,
+) -> usize {
+    match match_format {
+        MatchFormat::SingleMatch => 2usize.saturating_sub(surviving),
+        MatchFormat::Tournament => pool_len / team_size,
+    }
+}
+
+struct BalancedPool {
+    teams: Vec<Vec<SignupData>>,
+    waitlist: Vec<SignupData>,
+}
+
+fn balance_pool(
+    pool: Vec<SignupData>,
+    signup_iter_order: &[i64],
+    rank_scores: &HashMap<i64, i64>,
+    team_count: usize,
+    team_size: usize,
+) -> TournamentResult<BalancedPool> {
+    let signup_rank: HashMap<i64, usize> = signup_iter_order
+        .iter()
+        .enumerate()
+        .map(|(index, discord_id)| (*discord_id, index))
+        .collect();
+    let players = pool
+        .iter()
+        .map(|signup| crate::balance::BalancePlayer {
+            id: signup.discord_id,
+            score: rank_scores.get(&signup.discord_id).copied(),
+            priority: false,
+            signup_order: signup_rank
+                .get(&signup.discord_id)
+                .copied()
+                .unwrap_or(usize::MAX),
+        })
+        .collect();
+    let result = crate::balance::balance_players(players, team_count, team_size)
+        .map_err(TournamentError::validation)?;
+    let by_id: HashMap<i64, SignupData> = pool
+        .into_iter()
+        .map(|signup| (signup.discord_id, signup))
+        .collect();
+    let pick = |id: i64| {
+        by_id
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| TournamentError::validation("Solo-Anmeldung fehlt im Ausgleich"))
+    };
+    let mut teams = Vec::with_capacity(result.teams.len());
+    for team in &result.teams {
+        let mut players = team.players.clone();
+        players.sort_by(|a, b| b.score.total_cmp(&a.score));
+        teams.push(
+            players
+                .iter()
+                .map(|player| pick(player.id))
+                .collect::<TournamentResult<Vec<_>>>()?,
+        );
+    }
+    let mut waitlist = result
+        .waitlist
+        .iter()
+        .map(|player| pick(player.id))
+        .collect::<TournamentResult<Vec<_>>>()?;
+    waitlist.sort_by_key(|signup| {
+        signup_rank
+            .get(&signup.discord_id)
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+    Ok(BalancedPool { teams, waitlist })
+}
+
+fn not_enough_players() -> TournamentError {
+    TournamentError::Conflict(
+        "Zu wenige eingecheckte Spieler für zwei Teams. Der Check-in bleibt offen.".into(),
+    )
+}
+
+async fn record_balance_run(
+    tx: &mut Transaction<'_, Postgres>,
+    tournament_id: i64,
+    run: Option<(i64, i64)>,
+    waitlist: &[SignupData],
+) -> TournamentResult<()> {
+    if let Some((team_count, team_size)) = run.filter(|(_, size)| *size > 1) {
+        sqlx::query(
+            "INSERT INTO turnier.solo_balance_runs (tournament_id, team_count, team_size) \
+             VALUES ($1, $2, $3) ON CONFLICT (tournament_id) DO NOTHING",
+        )
+        .bind(tournament_id)
+        .bind(team_count)
+        .bind(team_size)
+        .execute(&mut **tx)
+        .await?;
+    }
+    if waitlist.is_empty() {
+        return Ok(());
+    }
+    let has_run: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM turnier.solo_balance_runs WHERE tournament_id = $1)",
+    )
+    .bind(tournament_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !has_run {
+        return Ok(());
+    }
+    insert_waitlist(tx, tournament_id, waitlist).await
+}
+
+async fn insert_waitlist(
+    tx: &mut Transaction<'_, Postgres>,
+    tournament_id: i64,
+    waitlist: &[SignupData],
+) -> TournamentResult<()> {
+    let mut position: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(position), 0)::BIGINT FROM turnier.solo_balance_waitlist \
+         WHERE tournament_id = $1",
+    )
+    .bind(tournament_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    for signup in waitlist {
+        if turnier_core::is_guest_participant(signup.discord_id) {
+            continue;
+        }
+        position += 1;
+        sqlx::query(
+            "INSERT INTO turnier.solo_balance_waitlist (tournament_id, signup_id, discord_id, position) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        )
+        .bind(tournament_id)
+        .bind(signup.id)
+        .bind(signup.discord_id)
+        .bind(position)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn store_resolved_mode(
     tx: &mut Transaction<'_, Postgres>,
     tournament_id: i64,
@@ -825,6 +1025,8 @@ struct TournamentRow {
     tournament_mode_auto: bool,
     bracket_format: BracketFormat,
     invite_mode: InviteMode,
+    team_formation: TeamFormation,
+    match_format: MatchFormat,
 }
 
 #[derive(Clone)]
@@ -886,6 +1088,7 @@ pub struct FinalizeCheckinParams<'a> {
     pub expected_snapshot_token: Option<&'a str>,
     pub advance_to_group_phase: bool,
     pub fill_from_solos: bool,
+    pub rank_scores: HashMap<i64, i64>,
 }
 
 /// Dry-Run/Confirm-Bereinigung der Teams nach Turnier-Check-ins. Portiert
@@ -917,24 +1120,13 @@ pub async fn finalize_checkin(
     let can_fill_from_solos = fills_from_solos(tournament.invite_mode);
     let auto_team_formation = can_fill_from_solos && params.fill_from_solos;
     let keep_rosters = can_fill_from_solos && !params.fill_from_solos;
+    let team_formation = tournament.team_formation.effective(tournament.invite_mode);
+    let balance_by_rank = team_formation == TeamFormation::Auto;
 
     let snapshot_token = snapshot_token_for_formation(
         snapshot_token_in_tx(&mut tx, tournament_id, tournament.status).await?,
         auto_team_formation,
     );
-    if params.confirm {
-        match params.expected_snapshot_token {
-            None => {
-                return Err(TournamentError::validation(
-                    "snapshot_token ist für confirm erforderlich",
-                ));
-            }
-            Some(token) if token != snapshot_token => {
-                return Err(TournamentError::SnapshotMismatch);
-            }
-            _ => {}
-        }
-    }
 
     let team_size = tournament.team_size;
     formation_team_size(team_size)?;
@@ -1076,11 +1268,87 @@ pub async fn finalize_checkin(
         );
         ka.cmp(&kb)
     });
-    let mut pool: std::collections::VecDeque<SignupData> = pool_entries.into();
+    let snapshot_token = snapshot_token_for_scores(
+        snapshot_token,
+        team_formation,
+        tournament.match_format,
+        &pool_entries,
+        &params.rank_scores,
+    );
+    if params.confirm {
+        match params.expected_snapshot_token {
+            None => {
+                return Err(TournamentError::validation(
+                    "snapshot_token ist für confirm erforderlich",
+                ));
+            }
+            Some(token) if token != snapshot_token => {
+                return Err(TournamentError::SnapshotMismatch);
+            }
+            _ => {}
+        }
+    }
 
     let mut added_players: Vec<AddedPlayer> = Vec::new();
     let mut created_teams: Vec<CreatedTeamPlan> = Vec::new();
     let mut affected_team_ids: HashSet<i64> = HashSet::new();
+    let mut waitlist: Vec<SignupData> = Vec::new();
+    let mut name_pool = {
+        let existing_keys: Vec<(String,)> =
+            sqlx::query_as("SELECT name_key FROM turnier.teams WHERE tournament_id = $1")
+                .bind(tournament_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        TeamNamePool::new(existing_keys.into_iter().map(|(k,)| k))
+    };
+
+    let mut balance_run: Option<(i64, i64)> = None;
+    if balance_by_rank && !pool_entries.is_empty() {
+        let size = formation_team_size(team_size)?;
+        let surviving = surviving_team_count(&team_order, &team_states, &checked_in_ids);
+        let team_count =
+            balanced_team_count(tournament.match_format, surviving, pool_entries.len(), size);
+        if team_count > 0 && pool_entries.len() >= team_count * size {
+            balance_run = Some((team_count as i64, size as i64));
+            let balanced = balance_pool(
+                std::mem::take(&mut pool_entries),
+                &signup_iter_order,
+                &params.rank_scores,
+                team_count,
+                size,
+            )?;
+            for members in balanced.teams {
+                let captain_id = members[0].discord_id;
+                let captain_name = captain_team_name(&mut tx, tournament_id, captain_id).await?;
+                let team_name = name_pool.from_captain(captain_name.as_deref());
+                for signup in &members {
+                    added_players.push(AddedPlayer {
+                        team_id: None,
+                        team_name: team_name.clone(),
+                        discord_id: discord_id_to_string(signup.discord_id),
+                        discord_name: signup.discord_name.clone(),
+                        source: "new_team",
+                    });
+                }
+                created_teams.push(CreatedTeamPlan {
+                    name: team_name,
+                    captain_discord_id: captain_id,
+                    members: members
+                        .into_iter()
+                        .map(|mut signup| {
+                            if let Some(score) = params.rank_scores.get(&signup.discord_id) {
+                                signup.rank_score = *score;
+                            }
+                            signup
+                        })
+                        .collect(),
+                    team_id: None,
+                });
+            }
+            waitlist = balanced.waitlist;
+        }
+    }
+    let mut pool: std::collections::VecDeque<SignupData> = pool_entries.into();
 
     // Unvollständige bestehende Teams aus dem Pool auffüllen.
     for team_id in &team_order {
@@ -1106,13 +1374,6 @@ pub async fn finalize_checkin(
         team_states.insert(*team_id, members);
     }
 
-    // Neue Teams aus dem Restpool.
-    let existing_keys: Vec<(String,)> =
-        sqlx::query_as("SELECT name_key FROM turnier.teams WHERE tournament_id = $1")
-            .bind(tournament_id)
-            .fetch_all(&mut *tx)
-            .await?;
-    let mut name_pool = TeamNamePool::new(existing_keys.into_iter().map(|(k,)| k));
     while auto_team_formation && pool.len() >= team_size as usize {
         let chunk: Vec<SignupData> = pool.drain(..team_size as usize).collect();
         let captain_name = captain_team_name(&mut tx, tournament_id, chunk[0].discord_id).await?;
@@ -1197,6 +1458,14 @@ pub async fn finalize_checkin(
 
     let final_team_count =
         team_order.len().saturating_sub(deleted_team_ids.len()) + created_teams.len();
+    if balance_by_rank && final_team_count < 2 {
+        return Err(not_enough_players());
+    }
+    if tournament.match_format == MatchFormat::SingleMatch && final_team_count > 2 {
+        return Err(TournamentError::Conflict(
+            "Ein Einzelmatch braucht genau zwei Teams.".into(),
+        ));
+    }
     let tournament_mode = crate::status::resolve_tournament_mode(
         tournament.tournament_mode,
         tournament.tournament_mode_auto,
@@ -1349,6 +1618,8 @@ pub async fn finalize_checkin(
             }
         }
 
+        record_balance_run(&mut tx, tournament_id, balance_run, &waitlist).await?;
+
         // Captain-Sync je betroffenem Team (sortiert).
         let mut sorted_affected: Vec<i64> = affected_team_ids.iter().copied().collect();
         sorted_affected.sort_unstable();
@@ -1446,6 +1717,8 @@ pub async fn finalize_checkin(
                 "discord_ids": t.members.iter().map(|m| discord_id_to_string(m.discord_id)).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "auto_team_formation": auto_team_formation,
+            "team_formation": team_formation,
+            "waitlisted": waitlist.iter().map(|s| discord_id_to_string(s.discord_id)).collect::<Vec<_>>(),
             "fill_from_solos": params.fill_from_solos,
             "kept_rosters": keep_rosters,
             "effective_bracket_format": effective_bracket_format,
@@ -1520,6 +1793,14 @@ pub async fn finalize_checkin(
             None
         },
         entered_status,
+        team_formation,
+        waitlist: waitlist
+            .iter()
+            .map(|s| SoloPlayer {
+                discord_id: discord_id_to_string(s.discord_id),
+                discord_name: s.discord_name.clone(),
+            })
+            .collect(),
     };
 
     tx.commit().await?;

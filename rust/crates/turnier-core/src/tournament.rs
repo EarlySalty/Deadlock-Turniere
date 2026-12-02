@@ -157,6 +157,8 @@ pub struct TournamentCreate {
     pub captain_pick_seconds: i64,
     #[serde(default)]
     pub discord_mirror: bool,
+    #[serde(default)]
+    pub preset_id: Option<i64>,
 }
 
 impl TournamentCreate {

@@ -120,6 +120,7 @@ async fn finalize_checkin_keeps_manual_name_and_uses_captain_name_for_new_team()
             expected_snapshot_token: Some(&preview.snapshot_token),
             advance_to_group_phase: false,
             fill_from_solos: true,
+            ..Default::default()
         },
     )
     .await
@@ -189,6 +190,7 @@ async fn finalize_checkin_rolls_back_team_creation_when_audit_fails() {
             expected_snapshot_token: Some(&preview.snapshot_token),
             advance_to_group_phase: false,
             fill_from_solos: true,
+            ..Default::default()
         },
     )
     .await

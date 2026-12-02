@@ -241,7 +241,7 @@ async fn load_inputs(conn: &mut PgConnection, tournament_id: i64) -> WebResult<I
     })
 }
 
-fn profile_score(profile: &RankProfile) -> i64 {
+pub(crate) fn profile_score(profile: &RankProfile) -> i64 {
     let tier = profile.rank_tier.or_else(|| {
         profile
             .rank
