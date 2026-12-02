@@ -1,4 +1,5 @@
-import type { BracketFormat, TournamentDetail } from '@/types/tournament'
+import type { BracketFormat, QuickPreset, TournamentDetail } from '@/types/tournament'
+import { defaultPugSettings, pugSettingsOf, type PugSettings } from '@/lib/pugSettings'
 import { defaultGameRules, lobbyFromStored, type GameRulesState } from './gameRules'
 import type { TournamentFormat } from './options'
 import { DEFAULT_REMINDER_OFFSETS, DEFAULT_START_REMINDER_OFFSETS, offsetsOrDefault } from '../reminderOffsets'
@@ -20,6 +21,7 @@ export interface CreateFormValues {
   startReminderOffsets: number[]
   special: SpecialSettingsState
   gameRules: GameRulesState
+  pug: PugSettings
 }
 
 export interface CreateTemplate {
@@ -40,8 +42,9 @@ export function defaultCreateValues(): CreateFormValues {
     finalSeriesFormat: null,
     reminderOffsets: DEFAULT_REMINDER_OFFSETS,
     startReminderOffsets: DEFAULT_START_REMINDER_OFFSETS,
-    special: defaultSpecialSettings(),
+    special: { ...defaultSpecialSettings(), inviteMode: 'solo_only' },
     gameRules: defaultGameRules(),
+    pug: defaultPugSettings(),
   }
 }
 
@@ -87,6 +90,65 @@ export function templateFromTournament(tournament: TournamentDetail): CreateTemp
         matchObjective: tournament.match_objective,
         ...lobbyFromStored(tournament.lobby_settings),
       },
+      pug: pugSettingsOf(tournament),
     },
+  }
+}
+
+function presetOffsets(value: QuickPreset['reminder_offsets'], fallback: number[]): number[] {
+  if (Array.isArray(value)) return value.filter((entry) => Number.isFinite(entry) && entry > 0)
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (Array.isArray(parsed)) return parsed.filter((entry): entry is number => typeof entry === 'number' && entry > 0)
+    } catch {
+      return fallback
+    }
+  }
+  return fallback
+}
+
+function presetFormat(preset: QuickPreset): CreateFormValues['tournamentFormat'] {
+  if (preset.match_format === 'single_match') return 'bracket_only'
+  return preset.tournament_mode ?? 'auto'
+}
+
+export function presetCreateValues(preset: QuickPreset): CreateFormValues {
+  const base = defaultCreateValues()
+  const singleMatch = preset.match_format === 'single_match'
+  return {
+    ...base,
+    name: preset.name,
+    description: preset.description ?? preset.description_template ?? '',
+    rules: preset.rules ?? '',
+    teamSize: preset.team_size,
+    benchSlots: preset.bench_slots ?? 0,
+    tournamentFormat: presetFormat(preset),
+    bracketFormat: singleMatch ? 'single_elimination' : preset.bracket_format,
+    seriesFormat: seriesOf(preset.series_format) ?? 1,
+    finalSeriesFormat: singleMatch ? null : seriesOf(preset.final_series_format),
+    reminderOffsets: presetOffsets(preset.reminder_offsets, base.reminderOffsets),
+    startReminderOffsets: presetOffsets(preset.start_reminder_offsets, base.startReminderOffsets),
+    special: {
+      ...base.special,
+      inviteMode: preset.invite_mode,
+      requireSteamLink: preset.require_steam_link,
+      minRank: preset.min_rank,
+      excludeFromLeaderboard: preset.exclude_from_leaderboard,
+    },
+    gameRules: {
+      ...base.gameRules,
+      gameMode: preset.tournament_game_mode,
+      preset: preset.lobby_settings_preset === 'custom' ? 'standard' : preset.lobby_settings_preset,
+      autoLobby: preset.auto_lobby_enabled,
+      matchObjective: preset.match_objective,
+    },
+    pug: pugSettingsOf({
+      invite_mode: preset.invite_mode,
+      team_formation: preset.team_formation,
+      match_format: preset.match_format,
+      captain_pick_seconds: preset.captain_pick_seconds,
+      discord_mirror: preset.discord_mirror_default ?? true,
+    }),
   }
 }

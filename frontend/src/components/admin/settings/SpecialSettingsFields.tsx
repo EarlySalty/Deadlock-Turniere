@@ -1,8 +1,6 @@
 import { RANK_NAMES } from '@/lib/rankLabel'
-import DateTimeInput from '@/components/ui/DateTimeInput'
-import ChoiceCards from './ChoiceCards'
 import Field from './Field'
-import { INPUT_CLASS, INVITE_MODE_OPTIONS } from './options'
+import { INPUT_CLASS } from './options'
 import type { SpecialSettingsState } from './specialSettings'
 
 interface SpecialSettingsFieldsProps {
@@ -35,35 +33,6 @@ export default function SpecialSettingsFields({
           </select>
         </Field>
       </div>
-      <ChoiceCards
-        name={`${idPrefix}-invite-mode`}
-        legend="Teambildung durch Spieler"
-        options={INVITE_MODE_OPTIONS}
-        value={value.inviteMode}
-        onChange={(inviteMode) => update({ inviteMode })}
-      />
-
-      {value.inviteMode === 'window' && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field id={`${idPrefix}-invite-start`} label="Einladungen möglich ab">
-            <DateTimeInput
-              id={`${idPrefix}-invite-start`}
-              value={value.inviteWindowStart}
-              onChange={(event) => update({ inviteWindowStart: event.target.value })}
-              className={INPUT_CLASS}
-            />
-          </Field>
-          <Field id={`${idPrefix}-invite-end`} label="Einladungen möglich bis">
-            <DateTimeInput
-              id={`${idPrefix}-invite-end`}
-              value={value.inviteWindowEnd}
-              onChange={(event) => update({ inviteWindowEnd: event.target.value })}
-              className={INPUT_CLASS}
-            />
-          </Field>
-        </div>
-      )}
-
       <div className="grid gap-4 sm:grid-cols-2">
         <Field
           id={`${idPrefix}-no-show-grace`}

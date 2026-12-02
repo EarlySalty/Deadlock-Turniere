@@ -1,5 +1,6 @@
 import { localInputToIso, modeUndecided, toLocalInput } from '@/lib/league'
 import type { Tournament, TournamentUpdate } from '@/types/tournament'
+import { pugSettingsOf, pugUpdatePayload, type PugSettings } from '@/lib/pugSettings'
 import { lobbyChanged, lobbyFromStored, resolveLobbyPayload, type GameRulesState } from './gameRules'
 import { DATE_HINTS, type TournamentFormat } from './options'
 import { DEFAULT_REMINDER_OFFSETS, DEFAULT_START_REMINDER_OFFSETS, offsetsOrDefault } from '../reminderOffsets'
@@ -20,6 +21,7 @@ export interface EditState {
   form: EditForm
   special: SpecialSettingsState
   gameRules: GameRulesState
+  pug: PugSettings
 }
 
 export type UpdatePayloadResult = { ok: true; payload: TournamentUpdate } | { ok: false; error: string }
@@ -71,7 +73,15 @@ export function initialEditState(tournament: Tournament): EditState {
       matchObjective: tournament.match_objective,
       ...lobbyFromStored(tournament.lobby_settings),
     },
+    pug: pugSettingsOf(tournament),
   }
+}
+
+function singleMatchClamp(payload: TournamentUpdate, singleMatch: boolean): TournamentUpdate {
+  if (!singleMatch) return payload
+  const next: TournamentUpdate = { ...payload, bracket_format: 'single_elimination' }
+  if (next.force_tournament_mode !== undefined && next.force_tournament_mode !== 'bracket_only') delete next.force_tournament_mode
+  return next
 }
 
 function groupStartPayload(form: EditForm, tournament: Tournament): string | undefined {
@@ -124,14 +134,16 @@ export function buildUpdatePayload(
     start_reminder_offsets: offsetsOrDefault(form.startReminderOffsets, DEFAULT_START_REMINDER_OFFSETS),
     rules: form.rules.trim() || null,
     ...specialPayload(state.special, tournament),
+    ...pugUpdatePayload(state.pug, initial.pug),
   }
   if (canChangeTournamentMode && form.tournamentMode !== storedTournamentFormat(tournament)) {
     payload.force_tournament_mode = form.tournamentMode === 'auto' ? null : form.tournamentMode
   }
-  if (!lobbyChanged(gameRules, initial.gameRules)) return { ok: true, payload }
+  const clamped = singleMatchClamp(payload, state.pug.matchFormat === 'single_match')
+  if (!lobbyChanged(gameRules, initial.gameRules)) return { ok: true, payload: clamped }
   const lobby = resolveLobbyPayload(gameRules)
   if (!lobby.ok) return lobby
-  return { ok: true, payload: { ...payload, lobby_settings_preset: lobby.preset, lobby_settings: lobby.settings } }
+  return { ok: true, payload: { ...clamped, lobby_settings_preset: lobby.preset, lobby_settings: lobby.settings } }
 }
 
 export function editDateEntries(

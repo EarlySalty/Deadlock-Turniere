@@ -5,6 +5,8 @@ export type TournamentGameMode = 'standard' | 'mirror' | 'all_same' | 'random_he
 export type MatchStatus = 'pending' | 'checkin' | 'lobby_created' | 'in_progress' | 'completed' | 'forfeit' | 'cancelled'
 export type RecruitmentStatus = 'open' | 'application' | 'closed'
 export type InviteMode = 'always' | 'window' | 'never' | 'solo_only'
+export type TeamFormation = 'auto' | 'captain_pick' | 'players' | 'orga'
+export type MatchFormat = 'tournament' | 'single_match'
 export type Category = 'fun' | 'comp'
 export type DmScope = 'fun' | 'comp' | 'all'
 export type ProposalState = 'draft' | 'pending_approval' | 'approved' | 'rejected' | 'expired'
@@ -75,6 +77,10 @@ export interface Tournament {
   created_at: string
   updated_at: string
   rules: string | null
+  team_formation?: TeamFormation
+  match_format?: MatchFormat
+  captain_pick_seconds?: number
+  discord_mirror?: boolean
 }
 
 export interface AdminTournamentSummary extends Tournament {
@@ -283,6 +289,8 @@ export interface FinalizeCheckinResult {
   matches_created?: number
   advanced_to_group_phase?: boolean
   advanced_to_bracket?: boolean
+  waitlist?: { discord_id: string; discord_name: string | null }[]
+  captain_pick_started?: boolean
 }
 
 // --- Group & Bracket ---
@@ -380,6 +388,7 @@ export interface AdminGroup extends Omit<Group, 'matches'> {
 export interface TournamentCreate {
   name: string
   description?: string
+  preset_id?: number
   team_size: number
   bench_slots?: number
   bracket_format: BracketFormat
@@ -406,6 +415,10 @@ export interface TournamentCreate {
   no_show_grace_minutes?: number
   is_test?: boolean
   rules?: string | null
+  team_formation?: TeamFormation
+  match_format?: MatchFormat
+  captain_pick_seconds?: number
+  discord_mirror?: boolean
 }
 
 export interface TournamentUpdate {
@@ -438,6 +451,10 @@ export interface TournamentUpdate {
   match_objective?: string
   no_show_grace_minutes?: number
   rules?: string | null
+  team_formation?: TeamFormation
+  match_format?: MatchFormat
+  captain_pick_seconds?: number
+  discord_mirror?: boolean
 }
 
 export interface ManualResult {
@@ -482,6 +499,86 @@ export interface PresetUpdateInput {
   name: string
   category: Category
   config: PresetConfig
+}
+
+export interface QuickPreset {
+  id: number
+  preset_key: string | null
+  name: string
+  category: Category
+  description?: string | null
+  description_template?: string | null
+  team_size: number
+  invite_mode: InviteMode
+  team_formation: TeamFormation
+  match_format: MatchFormat
+  bracket_format: BracketFormat
+  series_format: number
+  final_series_format: number | null
+  tournament_mode?: TournamentMode
+  tournament_game_mode: TournamentGameMode
+  lobby_settings_preset: LobbySettingsPreset
+  match_objective: string
+  require_steam_link: boolean
+  min_rank: number | null
+  bench_slots: number
+  checkin_lead_minutes: number
+  captain_pick_seconds: number
+  exclude_from_leaderboard: boolean
+  auto_lobby_enabled: boolean
+  requestable: boolean
+  sort_order: number
+  discord_mirror_default?: boolean
+  reminder_offsets?: number[] | string | null
+  start_reminder_offsets?: number[] | string | null
+  rules?: string | null
+}
+
+export interface CaptainPickPlayer {
+  discord_id: string
+  display_name: string | null
+  rank_label: string | null
+  score?: number | null
+}
+
+export interface CaptainPickTeam {
+  team_id: number
+  name: string
+  captain_id: string
+  members: string[]
+  rank_sum: number | null
+}
+
+export interface CaptainPickEntry {
+  turn_index: number
+  team_id: number
+  discord_id: string
+  source: 'captain' | 'timeout'
+}
+
+export interface CaptainPickSession {
+  state: 'active' | 'completed'
+  turn_index: number
+  total_turns: number
+  deadline: string | null
+  pick_seconds: number
+  team_on_turn: number | null
+  teams: CaptainPickTeam[]
+  pool: CaptainPickPlayer[]
+  picks: CaptainPickEntry[]
+}
+
+export interface CaptainPickViewer {
+  discord_id: string
+  is_captain: boolean
+  team_id: number | null
+  my_turn: boolean
+}
+
+export interface CaptainPickView {
+  captain_pick: CaptainPickSession | null
+  viewer: CaptainPickViewer | null
+  players?: CaptainPickPlayer[]
 }
 
 export interface Proposal {

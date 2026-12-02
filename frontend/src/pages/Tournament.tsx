@@ -30,6 +30,9 @@ import MyMatchReport from '@/components/MyMatchReport'
 import LoginButton from '@/components/auth/LoginButton'
 import LiveNow from '@/components/tournament/LiveNow'
 import TournamentDescription from '@/components/tournament/TournamentDescription'
+import CaptainPickBoard from '@/components/tournament/CaptainPickBoard'
+import SingleMatchCard from '@/components/tournament/SingleMatchCard'
+import { effectiveFormation, isCaptainPick, isSingleMatch } from '@/lib/pugSettings'
 import { whenLabel } from '@/lib/whenLabel'
 import {
   Trophy, Users, LayoutGrid, GitBranch, Shield, X, Info, Book,
@@ -234,13 +237,15 @@ export default function Tournament() {
   const showResultsTab = tournament
     ? ['group_phase', 'bracket', 'completed', 'archived'].includes(tournament.status)
     : false
-  const bracketOnly = tournament?.tournament_mode === 'bracket_only'
+  const singleMatch = tournament ? isSingleMatch(tournament) : false
+  const bracketOnly = singleMatch || tournament?.tournament_mode === 'bracket_only'
   const availableTabs = ALL_TABS.filter(
     (tab) => showResultsTab || (tab.key !== 'ergebnisse' && tab.key !== 'rangliste')
   )
     .filter((tab) => !league || tab.key !== 'bracket')
     .filter((tab) => !bracketOnly || tab.key !== 'gruppen')
     .map((tab) => (league && tab.key === 'gruppen' ? { ...tab, label: 'Tabelle' } : tab))
+    .map((tab) => (singleMatch && tab.key === 'bracket' ? { ...tab, label: 'Match' } : tab))
   const tabParam = searchParams.get('tab')
   const selectedTab = isTab(tabParam) ? tabParam : defaultTab(tournament?.status)
   const activeTab = availableTabs.some((tab) => tab.key === selectedTab)
@@ -273,6 +278,17 @@ export default function Tournament() {
   const isSignupOpen = tournament.registration_open
   const isCheckinPhase = tournament.status === 'checkin'
   const soloOnly = tournament.invite_mode === 'solo_only'
+  const formation = effectiveFormation(tournament)
+  const soloTeamsBy = formation === 'auto'
+    ? 'Der Bot verteilt alle nach Rang auf ausgeglichene Teams.'
+    : formation === 'captain_pick'
+      ? 'Die Captains wählen ihre Teams nach dem Check-in.'
+      : 'Das Orga-Team stellt die Teams zusammen.'
+  const checkinCloseNotice = formation === 'auto'
+    ? 'Beim Abschluss des Check-ins verteilt der Bot alle Eingecheckten nach Rang auf ausgeglichene Teams. Wer in kein volles Team passt, kommt auf die Warteliste.'
+    : formation === 'captain_pick'
+      ? 'Nach dem Check-in wählen die Captains ihre Teams. Wer in kein volles Team passt, kommt auf die Warteliste.'
+      : null
   const formatLabel = bracketFormatLabel(effectiveBracketFormat(tournament))
   const registrationLabel = registrationSummary(
     tournament.teams.length,
@@ -453,7 +469,7 @@ export default function Tournament() {
             </div>
             <div className="space-y-1">
               <p className="text-xs uppercase font-bold text-muted tracking-widest">Format</p>
-              <p className="text-sm font-bold text-foreground uppercase">{league ? LEAGUE_LABEL : formatLabel}</p>
+              <p className="text-sm font-bold text-foreground uppercase">{singleMatch ? 'Einzelmatch' : league ? LEAGUE_LABEL : formatLabel}</p>
             </div>
             {tournament.tournament_game_mode !== 'standard' && (
               <div className="space-y-1">
@@ -494,6 +510,9 @@ export default function Tournament() {
                 <p className="text-xs text-muted italic">
                   Bestätige deine Teilnahme, sonst wirst du aus dem Turnier entfernt.
                 </p>
+                {checkinCloseNotice && (
+                  <p className="text-xs text-foreground">{checkinCloseNotice}</p>
+                )}
               </div>
               <div className="flex items-center justify-between">
                 <div className="text-xs text-muted">
@@ -616,6 +635,9 @@ export default function Tournament() {
       >
         {activeTab === 'übersicht' && (
           <div className="space-y-8">
+            {isCaptainPick(tournament) && (
+              <CaptainPickBoard tournamentId={tournamentId} enabled={isCheckinPhase || tournament.status === 'bracket'} />
+            )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               <div className="md:col-span-2 space-y-8">
                 <Card className="p-8 space-y-6">
@@ -695,7 +717,7 @@ export default function Tournament() {
                         <div className="space-y-4">
                           <p className="text-muted italic text-sm">
                             {soloOnly
-                              ? 'Melde dich einzeln an. Das Orga-Team stellt die Teams zusammen.'
+                              ? `Melde dich einzeln an. ${soloTeamsBy}`
                               : 'Melde dich allein an oder gründe ein Team.'}
                           </p>
                           <div className="flex flex-wrap gap-4">
@@ -750,7 +772,7 @@ export default function Tournament() {
                     {soloOnly && (
                        <div className="space-y-1">
                           <p className="text-xs uppercase font-bold text-primary tracking-widest">PUG</p>
-                          <p className="text-xs text-foreground italic">Nur Solo-Anmeldung. Die Teams stellt das Orga-Team zusammen.</p>
+                          <p className="text-xs text-foreground italic">Nur Solo-Anmeldung. {soloTeamsBy}</p>
                        </div>
                     )}
                     {tournament.invite_mode === 'window' && (
@@ -1059,8 +1081,12 @@ export default function Tournament() {
                 myTeamId={myStatus.team_id}
               />
             )}
-            <BracketView matches={tournament.bracket_matches} teams={tournament.teams} format={effectiveBracketFormat(tournament)} miniGroups={tournament.mini_groups} />
-            {tournament.mini_groups.length > 0 && (
+            {singleMatch ? (
+              <SingleMatchCard match={tournament.bracket_matches[0]} teams={tournament.teams} seriesFormat={tournament.series_format} />
+            ) : (
+              <BracketView matches={tournament.bracket_matches} teams={tournament.teams} format={effectiveBracketFormat(tournament)} miniGroups={tournament.mini_groups} />
+            )}
+            {!singleMatch && tournament.mini_groups.length > 0 && (
               <MiniGroupPanel
                 miniGroups={tournament.mini_groups}
                 matches={tournament.bracket_matches}

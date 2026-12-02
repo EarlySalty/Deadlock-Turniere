@@ -44,7 +44,7 @@ import type {
 
 import type { BalancePreview } from '@/types/soloBalance'
 
-function invalidateTournamentCaches(qc: ReturnType<typeof useQueryClient>, tournamentId?: number) {
+export function invalidateTournamentCaches(qc: ReturnType<typeof useQueryClient>, tournamentId?: number) {
   qc.invalidateQueries({ queryKey: ['tournaments'] })
   qc.invalidateQueries({ queryKey: ['admin', 'tournaments'] })
   if (typeof tournamentId === 'number') {

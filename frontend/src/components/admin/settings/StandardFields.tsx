@@ -85,7 +85,7 @@ function finalFormatHint(bracketFormat: BracketFormat): string {
     : 'Nur für das Finale.'
 }
 
-export function MatchFormatFields({ idPrefix, value, onChange, league }: FieldGroupProps<MatchFormatValue> & { league: boolean }) {
+export function MatchFormatFields({ idPrefix, value, onChange, league, singleMatch = false }: FieldGroupProps<MatchFormatValue> & { league: boolean; singleMatch?: boolean }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <Field id={`${idPrefix}-team-size`} label="Teamgröße" hint="Spieler pro Team.">
@@ -111,6 +111,7 @@ export function MatchFormatFields({ idPrefix, value, onChange, league }: FieldGr
       </Field>
       {!league && (
         <>
+          {!singleMatch && (
           <Field id={`${idPrefix}-bracket-format`} label="Bracket-Format" hint="Double: erst nach zwei Niederlagen raus. Passt die Teamzahl nicht dazu, wird Single Elimination gespielt. Die Vorschau beim Check-in-Abschluss nennt die genaue Bedingung.">
             <select
               id={`${idPrefix}-bracket-format`}
@@ -123,6 +124,7 @@ export function MatchFormatFields({ idPrefix, value, onChange, league }: FieldGr
               ))}
             </select>
           </Field>
+          )}
           <Field id={`${idPrefix}-series-format`} label="Serienformat" hint="Spiele pro Begegnung.">
             <select
               id={`${idPrefix}-series-format`}
@@ -135,6 +137,7 @@ export function MatchFormatFields({ idPrefix, value, onChange, league }: FieldGr
               ))}
             </select>
           </Field>
+          {!singleMatch && (
           <Field id={`${idPrefix}-final-series-format`} label="Finale-Format" hint={finalFormatHint(value.bracketFormat)}>
             <select
               id={`${idPrefix}-final-series-format`}
@@ -151,6 +154,7 @@ export function MatchFormatFields({ idPrefix, value, onChange, league }: FieldGr
               ))}
             </select>
           </Field>
+          )}
         </>
       )}
     </div>

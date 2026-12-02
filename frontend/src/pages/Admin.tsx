@@ -48,6 +48,8 @@ import AutoLobbyButton from '@/components/admin/AutoLobbyButton'
 import { effectiveBracketFormat } from '@/lib/bracketFormat'
 import { bracketHasResults, isPugTournament } from '@/lib/adminWorkflow'
 import SoloBalancePanel from '@/components/admin/SoloBalancePanel'
+import CaptainPickBoard from '@/components/tournament/CaptainPickBoard'
+import { effectiveFormation } from '@/lib/pugSettings'
 import { useAuth } from '@/hooks/useAuth'
 import {
   Archive,
@@ -427,6 +429,14 @@ export default function Admin() {
 
                     {activePhase === 'participants' && canManageParticipants && (
                       <ParticipantMarksContext.Provider value={participantMarks}>
+                        {effectiveFormation(liveDetail) === 'captain_pick' && liveDetail.status === 'checkin' && (
+                          <CaptainPickBoard
+                            tournamentId={liveDetail.id}
+                            enabled
+                            readOnly
+                            adminNote="Solange gewählt wird, entstehen die Teams aus den Picks. Ändere sie im Team-Builder erst nach dem letzten Pick."
+                          />
+                        )}
                         <TeamBuilderPanel
                           key={liveDetail.id}
                           tournamentId={liveDetail.id}
@@ -444,7 +454,15 @@ export default function Admin() {
 
                     {activePhase === 'checkin' && liveDetail.status === 'checkin' && (
                       <ParticipantMarksContext.Provider value={participantMarks}>
-                        {isPugTournament(liveDetail) && liveDetail.team_size > 1 && user?.is_admin && (
+                        {effectiveFormation(liveDetail) === 'captain_pick' && (
+                          <CaptainPickBoard
+                            tournamentId={liveDetail.id}
+                            enabled
+                            readOnly
+                            adminNote="Die Captains wählen auf der Turnierseite oder in Discord. Läuft die Zeit ab, wählt der Bot."
+                          />
+                        )}
+                        {isPugTournament(liveDetail) && effectiveFormation(liveDetail) !== 'captain_pick' && liveDetail.team_size > 1 && user?.is_admin && (
                           <SoloBalancePanel
                             key={liveDetail.id}
                             tournamentId={liveDetail.id}
@@ -453,7 +471,7 @@ export default function Admin() {
                             teams={liveDetail.teams}
                           />
                         )}
-                        {isPugTournament(liveDetail) && liveDetail.team_size > 1 && !user?.is_admin && (
+                        {isPugTournament(liveDetail) && effectiveFormation(liveDetail) !== 'captain_pick' && liveDetail.team_size > 1 && !user?.is_admin && (
                           <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted">
                             „Teams ausgleichen“ darf nur ein Admin. Du kannst die Teams selbst im Team-Builder unter „Teilnehmer“ bauen und danach das Turnier starten.
                           </p>
@@ -464,6 +482,7 @@ export default function Admin() {
                           teams={liveDetail.teams}
                           signups={liveDetail.signups}
                           league={liveLeague}
+                          formation={effectiveFormation(liveDetail)}
                           onStatusChanged={(text) => {
                             setManagerNotice(null)
                             setLiveNotice(newNotice(liveDetail.id, text))
