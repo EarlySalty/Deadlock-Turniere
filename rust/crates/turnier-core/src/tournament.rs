@@ -149,6 +149,14 @@ pub struct TournamentCreate {
     pub rules: Option<String>,
     #[serde(default)]
     pub is_test: bool,
+    #[serde(default)]
+    pub team_formation: Option<TeamFormation>,
+    #[serde(default = "d_match_format")]
+    pub match_format: MatchFormat,
+    #[serde(default = "default_captain_pick_seconds")]
+    pub captain_pick_seconds: i64,
+    #[serde(default)]
+    pub discord_mirror: bool,
 }
 
 impl TournamentCreate {
@@ -162,6 +170,17 @@ impl TournamentCreate {
         }
         crate::bench::check_bench_slots(self.bench_slots)?;
         check_series_format(self.series_format)?;
+        check_captain_pick_seconds(self.captain_pick_seconds)?;
+        let formation = self
+            .team_formation
+            .unwrap_or_else(|| default_team_formation(self.invite_mode));
+        formation.check_invite_mode(self.invite_mode)?;
+        self.team_formation = Some(formation);
+        check_discord_mirror(self.discord_mirror, self.invite_mode)?;
+        if self.match_format == MatchFormat::SingleMatch {
+            self.bracket_format = BracketFormat::SingleElimination;
+            self.force_tournament_mode = Some(TournamentMode::BracketOnly);
+        }
         if let Some(f) = self.final_series_format {
             check_final_series_format(f)?;
         }
@@ -237,6 +256,14 @@ pub struct TournamentUpdate {
     pub no_show_grace_minutes: Option<i64>,
     #[serde(default)]
     pub rules: Patch<String>,
+    #[serde(default)]
+    pub team_formation: Option<TeamFormation>,
+    #[serde(default)]
+    pub match_format: Option<MatchFormat>,
+    #[serde(default)]
+    pub captain_pick_seconds: Option<i64>,
+    #[serde(default)]
+    pub discord_mirror: Option<bool>,
 }
 
 impl TournamentUpdate {
@@ -253,6 +280,9 @@ impl TournamentUpdate {
         }
         if let Some(v) = self.series_format {
             check_series_format(v)?;
+        }
+        if let Some(v) = self.captain_pick_seconds {
+            check_captain_pick_seconds(v)?;
         }
         if let Patch::Value(v) = &self.final_series_format {
             check_final_series_format(*v)?;
@@ -308,6 +338,10 @@ pub struct Tournament {
     pub no_show_grace_minutes: i64,
     pub rules: Option<String>,
     pub is_test: bool,
+    pub team_formation: TeamFormation,
+    pub match_format: MatchFormat,
+    pub captain_pick_seconds: i64,
+    pub discord_mirror: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -399,12 +433,55 @@ pub struct TournamentDetailPublic {
     pub lobby_settings: Option<String>,
     pub rules: Option<String>,
     pub is_test: bool,
+    pub team_formation: TeamFormation,
+    pub match_format: MatchFormat,
+    pub captain_pick_seconds: i64,
+    pub discord_mirror: bool,
     pub teams: Vec<TeamPublic>,
     pub groups: Vec<PublicGroup>,
     pub qualifiers_per_group: usize,
     pub bracket_matches: Vec<PublicBracketMatch>,
     pub mini_groups: Vec<BracketMiniGroup>,
     pub signups: Vec<TournamentSignupPublic>,
+}
+
+pub const CAPTAIN_PICK_SECONDS_MIN: i64 = 30;
+pub const CAPTAIN_PICK_SECONDS_MAX: i64 = 900;
+pub const CAPTAIN_PICK_SECONDS_DEFAULT: i64 = 120;
+
+fn default_captain_pick_seconds() -> i64 {
+    CAPTAIN_PICK_SECONDS_DEFAULT
+}
+
+fn d_match_format() -> MatchFormat {
+    MatchFormat::Tournament
+}
+
+pub fn default_team_formation(invite_mode: InviteMode) -> TeamFormation {
+    if invite_mode == InviteMode::SoloOnly {
+        TeamFormation::Auto
+    } else {
+        TeamFormation::Players
+    }
+}
+
+pub fn check_captain_pick_seconds(value: i64) -> Result<(), String> {
+    if (CAPTAIN_PICK_SECONDS_MIN..=CAPTAIN_PICK_SECONDS_MAX).contains(&value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Ungültige Zeit pro Captain-Pick (erlaubt: {CAPTAIN_PICK_SECONDS_MIN} bis {CAPTAIN_PICK_SECONDS_MAX} Sekunden)"
+        ))
+    }
+}
+
+pub fn check_discord_mirror(discord_mirror: bool, invite_mode: InviteMode) -> Result<(), String> {
+    if discord_mirror && invite_mode != InviteMode::SoloOnly {
+        return Err(
+            "Die Discord-Spiegelung gibt es nur für Turniere mit Solo-Anmeldungen.".to_string(),
+        );
+    }
+    Ok(())
 }
 
 fn check_min_rank(rank: i64) -> Result<(), String> {

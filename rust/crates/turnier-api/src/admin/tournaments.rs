@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use turnier_core::{
-    AdminTournamentSummary, InviteMode, LobbySettingsPreset, Patch, Tournament, TournamentCreate,
-    TournamentDetail, TournamentMode, TournamentStatus, TournamentUpdate,
+    AdminTournamentSummary, BracketFormat, InviteMode, LobbySettingsPreset, MatchFormat, Patch,
+    TeamFormation, Tournament, TournamentCreate, TournamentDetail, TournamentMode,
+    TournamentStatus, TournamentUpdate,
 };
 use turnier_engine::league::DEFAULT_SLOT_MINUTES;
 use turnier_engine::{
@@ -231,11 +232,13 @@ async fn create_tournament(
           invite_mode, invite_window_start, invite_window_end, tournament_mode, tournament_game_mode,
           auto_lobby_enabled, exclude_from_leaderboard, is_test, reminder_offsets, rules,
           series_format, final_series_format, match_objective, no_show_grace_minutes,
-          start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots, require_steam_link, min_rank)
+          start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots, require_steam_link, min_rank,
+          team_formation, match_format, captain_pick_seconds, discord_mirror)
          VALUES ($1, 'draft', $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::timestamptz,
                  $8::timestamptz, $9::timestamptz, $10, now(), now(), $11,
                  $12::timestamptz, $13::timestamptz, $14, $15, $16, $17, $18,
-                 $19, $20, $21, $22, $23, $24, $25, $26, 'manual', $27, $28, $29, $30)
+                 $19, $20, $21, $22, $23, $24, $25, $26, 'manual', $27, $28, $29, $30,
+                 $31, $32, $33, $34)
          RETURNING id"#,
     )
     .bind(&body.name)
@@ -268,6 +271,13 @@ async fn create_tournament(
     .bind(body.bench_slots)
     .bind(body.require_steam_link)
     .bind(body.min_rank.map(|rank| rank as i32))
+    .bind(
+        body.team_formation
+            .unwrap_or_else(|| turnier_core::tournament::default_team_formation(body.invite_mode)),
+    )
+    .bind(body.match_format)
+    .bind(body.captain_pick_seconds as i32)
+    .bind(body.discord_mirror)
     .fetch_one(&mut *tx)
     .await?;
     ensure_registration_window(&mut tx, tournament_id).await?;
@@ -310,6 +320,127 @@ async fn create_tournament(
     }
 
     Ok((StatusCode::CREATED, Json(dto)))
+}
+
+struct PugSettingsPatch {
+    invite_mode: InviteMode,
+    team_formation: TeamFormation,
+    match_format: MatchFormat,
+    discord_mirror: bool,
+}
+
+type PugUpdate = (&'static str, Value, PatchBind);
+
+impl PugSettingsPatch {
+    fn from_row(row: &sqlx::postgres::PgRow) -> WebResult<Self> {
+        Ok(Self {
+            invite_mode: row.try_get("invite_mode")?,
+            team_formation: row.try_get("team_formation")?,
+            match_format: row.try_get("match_format")?,
+            discord_mirror: row.try_get("discord_mirror")?,
+        })
+    }
+
+    fn updates(
+        &self,
+        body: &TournamentUpdate,
+        status: TournamentStatus,
+        pending: &[(&'static str, PatchBind)],
+    ) -> WebResult<Vec<PugUpdate>> {
+        let mut out: Vec<PugUpdate> = Vec::new();
+        let invite_mode = body.invite_mode.unwrap_or(self.invite_mode);
+        let formation_changes = body
+            .team_formation
+            .is_some_and(|value| value != self.team_formation);
+        let format_changes = body
+            .match_format
+            .is_some_and(|value| value != self.match_format);
+        if (formation_changes || format_changes)
+            && !matches!(
+                status,
+                TournamentStatus::Draft | TournamentStatus::Registration
+            )
+        {
+            return Err(WebError::bad_request(
+                "Teambildung und Spielformat lassen sich nur vor dem Check-in ändern.",
+            ));
+        }
+        let formation = match body.team_formation {
+            Some(value) => {
+                value
+                    .check_invite_mode(invite_mode)
+                    .map_err(WebError::bad_request)?;
+                Some(value)
+            }
+            None if self.team_formation.check_invite_mode(invite_mode).is_err() => Some(
+                turnier_core::tournament::default_team_formation(invite_mode),
+            ),
+            None => None,
+        };
+        if let Some(value) = formation {
+            let text = serde_value_str(&value);
+            out.push(("team_formation", json!(text), PatchBind::Text(Some(text))));
+        }
+        let match_format = body.match_format.unwrap_or(self.match_format);
+        if let Some(value) = body.match_format {
+            let text = serde_value_str(&value);
+            out.push(("match_format", json!(text), PatchBind::Text(Some(text))));
+        }
+        if match_format == MatchFormat::SingleMatch {
+            out.extend(single_match_layout(body, pending)?);
+        }
+        if let Some(value) = body.captain_pick_seconds {
+            out.push((
+                "captain_pick_seconds",
+                json!(value),
+                PatchBind::I64(Some(value)),
+            ));
+        }
+        match body.discord_mirror {
+            Some(value) => {
+                turnier_core::tournament::check_discord_mirror(value, invite_mode)
+                    .map_err(WebError::bad_request)?;
+                out.push(("discord_mirror", json!(value), PatchBind::Bool(value)));
+            }
+            None if self.discord_mirror && invite_mode != InviteMode::SoloOnly => {
+                out.push(("discord_mirror", json!(false), PatchBind::Bool(false)));
+            }
+            None => {}
+        }
+        Ok(out)
+    }
+}
+
+fn single_match_layout(
+    body: &TournamentUpdate,
+    pending: &[(&'static str, PatchBind)],
+) -> WebResult<Vec<PugUpdate>> {
+    let wrong_mode = matches!(body.force_tournament_mode, Patch::Null)
+        || matches!(body.force_tournament_mode, Patch::Value(mode) if mode != TournamentMode::BracketOnly);
+    let wrong_bracket = body
+        .bracket_format
+        .is_some_and(|format| format != BracketFormat::SingleElimination);
+    if wrong_mode || wrong_bracket {
+        return Err(WebError::bad_request(
+            "Ein Einzelmatch läuft immer als K.-o.-Spiel zwischen zwei Teams.",
+        ));
+    }
+    let already = |column: &str| pending.iter().any(|(name, _)| *name == column);
+    let mut out: Vec<PugUpdate> = Vec::new();
+    if !already("tournament_mode") {
+        let mode = serde_value_str(&TournamentMode::BracketOnly);
+        out.push(("tournament_mode", json!(mode), PatchBind::Text(Some(mode))));
+        out.push(("tournament_mode_auto", json!(false), PatchBind::Bool(false)));
+    }
+    if !already("bracket_format") {
+        let format = serde_value_str(&BracketFormat::SingleElimination);
+        out.push((
+            "bracket_format",
+            json!(format),
+            PatchBind::Text(Some(format)),
+        ));
+    }
+    Ok(out)
 }
 
 /// serde-String eines String-Enums (z. B. `bracket_format` → `single_elimination`).
@@ -563,6 +694,12 @@ async fn update_tournament(
             json!(v),
             PatchBind::Time(Some(v.clone()))
         ),
+    }
+
+    let pug_settings = PugSettingsPatch::from_row(&existing)?;
+    for (column, change, bind) in pug_settings.updates(&body, current_status, &updates)? {
+        changes.insert(column.to_string(), change);
+        updates.push((column, bind));
     }
 
     // Lobby-Settings: Preset oder Custom (Custom impliziert preset=custom).

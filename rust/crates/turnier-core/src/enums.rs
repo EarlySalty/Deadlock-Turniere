@@ -128,6 +128,39 @@ str_enum! {
 }
 
 str_enum! {
+    TeamFormation { Auto, CaptainPick, Players, Orga }
+}
+
+impl TeamFormation {
+    pub fn effective(self, invite_mode: InviteMode) -> Self {
+        if invite_mode == InviteMode::SoloOnly {
+            self
+        } else {
+            Self::Players
+        }
+    }
+
+    pub fn requires_solo_only(self) -> bool {
+        !matches!(self, Self::Players)
+    }
+
+    pub fn check_invite_mode(self, invite_mode: InviteMode) -> Result<(), String> {
+        let solo = invite_mode == InviteMode::SoloOnly;
+        if self.requires_solo_only() && !solo {
+            return Err("Diese Teambildung ist nur mit Solo-Anmeldungen möglich.".to_string());
+        }
+        if !self.requires_solo_only() && solo {
+            return Err("Spieler-Teams brauchen eine Einladungsoption mit Teams.".to_string());
+        }
+        Ok(())
+    }
+}
+
+str_enum! {
+    MatchFormat { Tournament, SingleMatch }
+}
+
+str_enum! {
     /// Status einer Team-Einladung.
     InvitationStatus { Pending, Accepted, Rejected, Expired }
 }
@@ -174,6 +207,38 @@ mod tests {
                 format!("\"{}\"", status.as_str())
             );
         }
+    }
+
+    #[test]
+    fn formation_matrix_and_effective_rule() {
+        assert_eq!(
+            TeamFormation::Auto.effective(InviteMode::Always),
+            TeamFormation::Players
+        );
+        assert_eq!(
+            TeamFormation::CaptainPick.effective(InviteMode::SoloOnly),
+            TeamFormation::CaptainPick
+        );
+        assert!(TeamFormation::Auto
+            .check_invite_mode(InviteMode::SoloOnly)
+            .is_ok());
+        assert!(TeamFormation::Auto
+            .check_invite_mode(InviteMode::Window)
+            .is_err());
+        assert!(TeamFormation::Players
+            .check_invite_mode(InviteMode::SoloOnly)
+            .is_err());
+        assert!(TeamFormation::Players
+            .check_invite_mode(InviteMode::Never)
+            .is_ok());
+        assert_eq!(
+            serde_json::to_string(&TeamFormation::CaptainPick).unwrap(),
+            "\"captain_pick\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MatchFormat::SingleMatch).unwrap(),
+            "\"single_match\""
+        );
     }
 
     #[test]
