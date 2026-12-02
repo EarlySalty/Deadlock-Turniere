@@ -12,19 +12,23 @@
 - **Admin & public UI:** Team Builder is used for all team sizes with embedded action selectors; conflicting mutations are blocked while a draft is pending; guest/duplicate/rank/bench indicators and legal captain promotion are preserved; frontend tolerates older payloads omitting optional fields.
 
 ## Verification (HEAD)
-- **Formatting (Turniere crates):** `cargo fmt -p turnier-core -p turnier-steam -p turnier-api -p turnier-bot -p turnier-engine -- --check` passed (exit 0). Recursive `cargo fmt --all -- --check` still reports unrelated formatting diffs in the external `Deadlock-Bots` path dependency (`rust/Cargo.toml`), which is outside this repository and untouched.
+- **Formatting (Turniere crates):** `cargo fmt -p turnier-core -p turnier-steam -p turnier-api -p turnier-bot -p turnier-engine -- --check` passed (exit 0). Recursive `cargo fmt --all -- --check` reports unrelated formatting diffs in the external `Deadlock-Bots` path dependency (`rust/Cargo.toml`), which is outside this repository and untouched.
 - **Clippy (touched crates + all targets):** `SQLX_OFFLINE=true cargo clippy -p turnier-core -p turnier-steam -p turnier-api -p turnier-bot -p turnier-engine --all-targets -- -D warnings` passed (exit 0).
 - **Clippy (feature-gated integration tests):** `SQLX_OFFLINE=true cargo clippy -p turnier-api --features testing --all-targets -- -D warnings` passed (exit 0).
 - **Rust unit tests executed on HEAD:**
   - `cargo test -p turnier-core`: 32 passed, 0 failed.
   - `cargo test -p turnier-steam --lib`: 14 passed, 0 failed (including `cache::tests::clamp_remaining_ttl_caps_and_rejects_expired_values`).
   - `cargo test -p turnier-api --lib`: 17 passed, 0 failed.
-- **Feature-gated Postgres HTTP integration tests (`central_routes.rs`, `--features testing`) — NOT YET EXECUTED AT HEAD:**
-  - HEAD contains **6 `signup_guards` tests** (`central_routes.rs:2752, 3053, 3124, 3188, 3336, 3372`).
-  - Only the earlier 4/4 subset ran in a pre-round-3 disposable PostgreSQL 16 run (prior to `7bba3b7`, `2b2e2c4`, `ef385cd`, and `6b24e53`).
-  - The expired-rank regression tests `signup_guards_refresh_expired_rank_on_all_entry_paths` (`3188`, added in `7bba3b7`) and `signup_guards_reject_expired_rank_cache_when_discord_returns_no_rank` (`3336`, added in `2b2e2c4`), as well as the updated warm-L1/expired-L2 `403` assertion (`2995`), have **never been executed against a live PostgreSQL database** in any round so far — they have only been compiled and clippy-checked at HEAD.
-  - Before merge/deploy, run all 6 tests against a disposable Postgres database with `EarlySalty/Deadlock-Bots#482` applied: `SQLX_OFFLINE=true cargo test -p turnier-api --features testing --test central_routes signup_guards`.
-- **Frontend (unchanged since round 3):** lint, 86 tests, TypeScript build, and Vite build passed; earlier headless Brave check was taken prior to the backend-only cache/trait fix commits.
+- **Feature-gated Postgres HTTP integration tests (`central_routes.rs`, `--features testing`) — EXECUTED LIVE AT HEAD:**
+  - Ran `SQLX_OFFLINE=true cargo test -p turnier-api --features testing --test central_routes signup_guards` against a disposable local PostgreSQL 16 + TimescaleDB cluster (port `55432`, isolated from production, destroyed on exit) with `EarlySalty/Deadlock-Bots#482` (`aae4ae55`, migration `20261202160000`) linked:
+  - **6 passed, 0 failed** (finished in 6.59s):
+    - `signup_guards_cover_rank_link_guest_and_admin_override` (including warm-L1/expired-L2 `403` assertion)
+    - `signup_guards_do_not_disclose_applicant_requirements_after_captain_change`
+    - `signup_guards_recheck_invitation_status_before_requirements`
+    - `signup_guards_recheck_pending_and_autoaccepted_team_entries`
+    - `signup_guards_refresh_expired_rank_on_all_entry_paths`
+    - `signup_guards_reject_expired_rank_cache_when_discord_returns_no_rank` (with `seed_consent`)
+- **Frontend (unchanged since round 3):** lint, 86 tests, TypeScript build, and Vite build passed; earlier headless Brave check was taken prior to the backend-only cache/trait/test fix commits.
 - **Whitespace & secret check:** `git diff --check` exited 0. `gitleaks` is unavailable in this environment, so no automated secret scan ran; changed lines were inspected manually for secrets. No production DB access, merge, or deployment performed.
 
 ## Delivery

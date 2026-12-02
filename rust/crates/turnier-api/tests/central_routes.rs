@@ -3336,6 +3336,7 @@ async fn signup_guards_refresh_expired_rank_on_all_entry_paths() {
 async fn signup_guards_reject_expired_rank_cache_when_discord_returns_no_rank() {
     let ctx = setup().await;
     let player = session(&ctx.pool, PLAYER_ID, "Player", &[]).await;
+    seed_consent(&ctx.pool, PLAYER_ID).await;
     let tournament = seed_tournament(&ctx.pool, "Fresh rank only", "registration", 4).await;
     sqlx::query("UPDATE turnier.tournaments SET min_rank=6, require_steam_link=false WHERE id=$1")
         .bind(tournament)
