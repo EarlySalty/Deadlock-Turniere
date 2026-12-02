@@ -158,7 +158,11 @@ impl SteamRankResolver {
         allow_stale: bool,
     ) -> SteamResult<HashMap<String, RankProfile>> {
         let ids = Self::lookup_ids(discord_ids);
-        let mut cached = self.lookup.shared.cache.lookup_many(&ids).await?;
+        let mut cached = if allow_stale {
+            self.lookup.shared.cache.lookup_many(&ids).await?
+        } else {
+            self.lookup.shared.cache.lookup_many_l2(&ids).await?
+        };
         let mut out = HashMap::new();
         let mut refresh = Vec::new();
         for discord_id in ids {

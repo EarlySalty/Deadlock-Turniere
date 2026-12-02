@@ -2992,13 +2992,7 @@ async fn signup_guards_cover_rank_link_guest_and_admin_override() {
         .await
         .expect("expire cached rank");
     let (status, response) = send_json(&ctx.app, Some(&player), Method::POST, &signup, None).await;
-    assert_eq!(status, StatusCode::CREATED, "{response}");
-    assert_eq!(
-        send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
-            .await
-            .0,
-        StatusCode::OK
-    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
 
     let (status, link_only) = send_json(
         &ctx.app,
