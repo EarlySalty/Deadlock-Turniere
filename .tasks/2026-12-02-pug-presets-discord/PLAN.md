@@ -38,9 +38,9 @@ The orga starts a PUG or a tournament from a preset in a few clicks, players sig
 5. Captain pick: backend state machine (captain selection by rank, snake order, timeout auto-pick for balance), website pick board.
 6. Discord sync in Deadlock-Bots via the internal API: PUG request with approve/decline for orga, signup embed with Anmelden/Abmelden and live count, check-in, captain pick select menu, team announcement. Posts in `#turnier-allgemein`.
 
-## Open questions
+## Answered (user, 2026-12-02)
 
-- Who counts as orga for approvals (Discord role id).
-- Request limits per member (one open request at a time?).
-- Captain pick timeout length (proposal 60 s).
-- Leftover players when signups are not divisible by 12: waitlist/bench (existing) or allow 5v5.
+- Orga for approvals = the same people who can edit tournaments today: `admin_role_ids()` from `turnier-config` (`discord_admin_role_ids` + `discord_tournament_admin_role_ids`). No new role.
+- A member may have several open PUG requests, as long as they are for different start times.
+- Captain pick timeout: 120 s for now, configurable.
+- Leftover players when signups are not divisible by 12: existing waitlist/bench for now; 5v5 fallback is not part of this build.
