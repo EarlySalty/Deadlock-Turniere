@@ -1,7 +1,7 @@
 import type { BracketFormat, QuickPreset, TournamentDetail } from '@/types/tournament'
 import { defaultPugSettings, pugSettingsOf, type PugSettings } from '@/lib/pugSettings'
 import { defaultGameRules, lobbyFromStored, type GameRulesState } from './gameRules'
-import type { TournamentFormat } from './options'
+import { PRESET_LABELS, type TournamentFormat } from './options'
 import { DEFAULT_REMINDER_OFFSETS, DEFAULT_START_REMINDER_OFFSETS, offsetsOrDefault } from '../reminderOffsets'
 import { defaultSpecialSettings, type SpecialSettingsState } from './specialSettings'
 
@@ -139,7 +139,7 @@ export function presetCreateValues(preset: QuickPreset): CreateFormValues {
     gameRules: {
       ...base.gameRules,
       gameMode: preset.tournament_game_mode,
-      preset: preset.lobby_settings_preset === 'custom' ? 'standard' : preset.lobby_settings_preset,
+      preset: preset.lobby_settings_preset !== 'custom' && preset.lobby_settings_preset in PRESET_LABELS ? preset.lobby_settings_preset : 'standard',
       autoLobby: preset.auto_lobby_enabled,
       matchObjective: preset.match_objective,
     },

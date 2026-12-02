@@ -59,7 +59,7 @@ function turnSentence(session: CaptainPickSession, names: PlayerNames, myTurn: b
   if (myTurn) return `Pick ${session.turn_index + 1} von ${session.total_turns}: Du bist dran.`
   const team = session.teams.find((entry) => entry.team_id === session.team_on_turn)
   const captain = team ? nameOf(names, team.captain_id) : 'Ein Captain'
-  return `Pick ${session.turn_index + 1} von ${session.total_turns}: ${captain} wählt für ${team?.name ?? 'sein Team'}.`
+  return `Pick ${session.turn_index + 1} von ${session.total_turns}: ${captain} wählt für ${team?.name ?? 'das eigene Team'}.`
 }
 
 export default function CaptainPickBoard({ tournamentId, enabled, readOnly = false, adminNote }: CaptainPickBoardProps) {
