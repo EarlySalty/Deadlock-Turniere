@@ -108,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
     spawn_substitute_sweep_worker(state.clone());
     spawn_scrim_operational_worker(state.clone());
     spawn_scrim_lobby_worker(state.clone());
+    turnier_api::captain_pick::spawn_captain_pick_worker(state.clone());
     turnier_api::observer::spawn_observer_worker(state);
 
     axum::serve(

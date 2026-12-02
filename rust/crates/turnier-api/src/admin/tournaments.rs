@@ -341,6 +341,7 @@ struct PugSettingsPatch {
     invite_mode: InviteMode,
     team_formation: TeamFormation,
     match_format: MatchFormat,
+    team_size: i64,
 }
 
 type PugUpdate = (&'static str, Value, PatchBind);
@@ -351,6 +352,7 @@ impl PugSettingsPatch {
             invite_mode: row.try_get("invite_mode")?,
             team_formation: row.try_get("team_formation")?,
             match_format: row.try_get("match_format")?,
+            team_size: row.try_get("team_size")?,
         })
     }
 
@@ -390,6 +392,11 @@ impl PugSettingsPatch {
             ),
             None => None,
         };
+        turnier_core::tournament::check_captain_team_size(
+            formation.unwrap_or(self.team_formation),
+            body.team_size.unwrap_or(self.team_size),
+        )
+        .map_err(WebError::bad_request)?;
         if let Some(value) = formation {
             let text = serde_value_str(&value);
             out.push(("team_formation", json!(text), PatchBind::Text(Some(text))));
@@ -467,6 +474,9 @@ async fn update_tournament(
     let mut tx = state.pool.begin().await?;
     turnier_scheduler::acquire_tournament_schedule_lock(&mut tx).await?;
     let existing = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    if body.team_size.is_some() || body.invite_mode.is_some() || body.bench_slots.is_some() {
+        turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
+    }
     let current_status: TournamentStatus = existing.try_get("status")?;
     let existing_mode: TournamentMode = existing.try_get("tournament_mode")?;
 
@@ -937,6 +947,7 @@ async fn revert_checkin(
 ) -> WebResult<Json<Tournament>> {
     let mut tx = state.pool.begin().await?;
     let existing = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let status: TournamentStatus = existing.try_get("status")?;
     if status != TournamentStatus::Checkin {
         return Err(WebError::bad_request(

@@ -346,6 +346,7 @@ async fn apply(
     let profiles = refreshed_profiles(&state, tournament_id).await?;
     let mut tx = state.pool.begin().await?;
     crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     sqlx::query("LOCK TABLE turnier.teams, turnier.team_members, turnier.tournament_signups IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
     let inputs = load_inputs(&mut tx, tournament_id).await?;
     let dto = build_preview(&inputs, &profiles, Some(body.team_count))?;

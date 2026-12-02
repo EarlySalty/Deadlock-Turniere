@@ -32,4 +32,5 @@ pub fn router() -> Router<AppState> {
         .merge(teams::router())
         .merge(invitations::router())
         .merge(signups::router())
+        .merge(crate::captain_pick::router())
 }

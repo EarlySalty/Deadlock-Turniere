@@ -3574,3 +3574,262 @@ async fn tournament_status_of(pool: &Pool, tournament_id: i64) -> String {
         .await
         .expect("status")
 }
+
+async fn seed_pug(pool: &Pool, name: &str, team_size: i64, formation: &str) -> i64 {
+    let tournament = seed_tournament(pool, name, "checkin", team_size).await;
+    sqlx::query(
+        "UPDATE turnier.tournaments SET invite_mode = 'solo_only', team_formation = $2, match_format = 'single_match' WHERE id = $1",
+    )
+    .bind(tournament)
+    .bind(formation)
+    .execute(pool)
+    .await
+    .expect("pug settings");
+    seed_balance_signups(pool, tournament).await;
+    checkin_all(pool, tournament).await;
+    tournament
+}
+
+async fn bracket_match_count(pool: &Pool, tournament_id: i64) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM turnier.bracket_matches WHERE tournament_id = $1")
+        .bind(tournament_id)
+        .fetch_one(pool)
+        .await
+        .expect("bracket matches")
+}
+
+async fn confirm_finalize(ctx: &TestApp, admin: &str, tournament_id: i64) -> (StatusCode, Value) {
+    let path = format!("/api/admin/tournaments/{tournament_id}/finalize-checkin");
+    let (status, preview) =
+        send_json(&ctx.app, Some(admin), Method::POST, &path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    send_json(
+        &ctx.app,
+        Some(admin),
+        Method::POST,
+        &format!("{path}?confirm=true"),
+        Some(json!({"snapshot_token": preview["snapshot_token"]})),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn auto_single_match_confirm_creates_one_match() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_pug(&ctx.pool, "PUG Einzelspiel", 6, "auto").await;
+    let (status, body) = confirm_finalize(&ctx, &admin, tournament).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["final_team_count"], json!(2));
+    assert_eq!(body["captain_pick_started"], json!(false));
+    assert_ne!(tournament_status_of(&ctx.pool, tournament).await, "checkin");
+    assert_eq!(bracket_match_count(&ctx.pool, tournament).await, 1);
+}
+
+#[tokio::test]
+async fn captain_pick_runs_turns_guards_rosters_and_completes() {
+    let ctx = setup().await;
+    let state = build_test_state(&ctx.pool).await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_pug(&ctx.pool, "PUG Captains", 2, "captain_pick").await;
+    let view_path = format!("/api/tournaments/{tournament}/captain-pick");
+    let pick_path = format!("{view_path}/picks");
+
+    let (status, empty) = send_json(&ctx.app, None, Method::GET, &view_path, None).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert!(empty["captain_pick"].is_null());
+
+    let (status, started) = confirm_finalize(&ctx, &admin, tournament).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    assert_eq!(started["captain_pick_started"], json!(true));
+    assert_eq!(tournament_status_of(&ctx.pool, tournament).await, "checkin");
+    assert_eq!(bracket_match_count(&ctx.pool, tournament).await, 0);
+
+    let (status, view) = send_json(&ctx.app, None, Method::GET, &view_path, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    let pick = &view["captain_pick"];
+    assert_eq!(pick["state"], json!("active"));
+    assert_eq!(pick["turn_index"], json!(0));
+    assert_eq!(pick["total_turns"], json!(2));
+    assert_eq!(pick["teams"].as_array().map(Vec::len), Some(2));
+    assert_eq!(pick["pool"].as_array().map(Vec::len), Some(2));
+    assert_eq!(pick["picks"].as_array().map(Vec::len), Some(0));
+    let rank_sum = |index: usize| pick["teams"][index]["rank_sum"].as_f64().expect("rank sum");
+    assert!(rank_sum(0) >= rank_sum(1), "{pick}");
+    let higher_id = pick["teams"][0]["captain_id"]
+        .as_str()
+        .expect("captain")
+        .to_string();
+    let lower_id = pick["teams"][1]["captain_id"]
+        .as_str()
+        .expect("captain")
+        .to_string();
+    let on_turn = pick["team_on_turn"].clone();
+    assert_eq!(on_turn, pick["teams"][1]["team_id"]);
+    let first = pick["pool"][0]["discord_id"]
+        .as_str()
+        .expect("pool id")
+        .to_string();
+    let second = pick["pool"][1]["discord_id"]
+        .as_str()
+        .expect("pool id")
+        .to_string();
+
+    let lower = session(&ctx.pool, &lower_id, "Captain Unten", &[]).await;
+    let higher = session(&ctx.pool, &higher_id, "Captain Oben", &[]).await;
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/finalize-checkin?confirm=true"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let team_id = on_turn.as_i64().expect("team id");
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::DELETE,
+        &format!("/api/admin/tournaments/{tournament}/teams/{team_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&higher),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": first, "turn_index": 0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&lower),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": first, "turn_index": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let (status, picked) = send_json(
+        &ctx.app,
+        Some(&lower),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": first, "turn_index": 0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{picked}");
+    assert_eq!(picked["captain_pick"]["turn_index"], json!(1));
+    assert_eq!(picked["viewer"]["is_captain"], json!(true));
+    assert_eq!(picked["viewer"]["my_turn"], json!(false));
+    assert_eq!(
+        picked["captain_pick"]["picks"][0]["source"],
+        json!("captain")
+    );
+
+    let (status, replay) = send_json(
+        &ctx.app,
+        Some(&lower),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": first, "turn_index": 0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["captain_pick"]["turn_index"], json!(1));
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&lower),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": second, "turn_index": 0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    assert_eq!(
+        turnier_api::captain_pick::process_captain_pick_once(&state).await,
+        0
+    );
+    sqlx::query(
+        "UPDATE turnier.captain_pick_sessions SET turn_deadline = now() - interval '1 second' WHERE tournament_id = $1",
+    )
+    .bind(tournament)
+    .execute(&ctx.pool)
+    .await
+    .expect("expire turn");
+    assert_eq!(
+        turnier_api::captain_pick::process_captain_pick_once(&state).await,
+        2
+    );
+
+    let (status, done) = send_json(&ctx.app, None, Method::GET, &view_path, None).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let pick = &done["captain_pick"];
+    assert_eq!(pick["state"], json!("completed"));
+    assert!(pick["team_on_turn"].is_null());
+    assert_eq!(pick["pool"].as_array().map(Vec::len), Some(0));
+    assert_eq!(pick["picks"][1]["source"], json!("timeout"));
+    assert_eq!(pick["picks"][1]["discord_id"], json!(second));
+    assert!(pick["teams"]
+        .as_array()
+        .expect("teams")
+        .iter()
+        .all(|team| team["members"].as_array().map(Vec::len) == Some(2)));
+    assert_ne!(tournament_status_of(&ctx.pool, tournament).await, "checkin");
+    assert_eq!(bracket_match_count(&ctx.pool, tournament).await, 1);
+
+    let mut tx = ctx.pool.begin().await.expect("tx");
+    turnier_engine::lock_tournament_row(&mut tx, tournament)
+        .await
+        .expect("lock");
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament)
+        .await
+        .expect("guard passes after advance");
+    tx.rollback().await.expect("rollback");
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&lower),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": second, "turn_index": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&higher),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_id": second, "turn_index": 2})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let (status, body) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        "/api/admin/tournaments",
+        Some(json!({
+            "name": "Captain Solo",
+            "team_size": 1,
+            "bracket_format": "single_elimination",
+            "series_format": 1,
+            "invite_mode": "solo_only",
+            "team_formation": "captain_pick",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}

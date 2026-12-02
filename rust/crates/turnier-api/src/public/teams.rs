@@ -75,6 +75,7 @@ async fn create_team(
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     helpers::ensure_player_teams_allowed(&t)?;
     helpers::ensure_registration_open(t.status)?;
 
@@ -179,6 +180,7 @@ async fn join_team(
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     helpers::ensure_player_teams_allowed(&t)?;
     helpers::ensure_registration_open(t.status)?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
@@ -388,6 +390,7 @@ async fn kick_team_member(
     let pool = &state.pool;
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
 
     if user.discord_id != team.captain_discord_id {
@@ -457,6 +460,7 @@ async fn update_member_lineup(
 ) -> WebResult<Json<Team>> {
     let mut tx = state.pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
     helpers::ensure_captain_or_mod(&user, &team.captain_discord_id)?;
     helpers::ensure_player_teams_allowed(&t)?;
@@ -502,6 +506,7 @@ async fn leave_team(
     let user_discord_id = db::parse_participant_id(&user.discord_id)?;
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     helpers::ensure_player_teams_allowed(&t)?;
     helpers::ensure_team_roster_open(t.status)?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;

@@ -612,6 +612,7 @@ pub struct FinalizeCheckinResult {
     pub entered_status: Option<TournamentStatus>,
     pub team_formation: TeamFormation,
     pub waitlist: Vec<SoloPlayer>,
+    pub captain_pick_started: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -926,6 +927,107 @@ fn balance_pool(
     Ok(BalancedPool { teams, waitlist })
 }
 
+struct CaptainDraft {
+    captains: Vec<(SignupData, f64)>,
+    pool: Vec<(SignupData, f64)>,
+    waitlist: Vec<SignupData>,
+}
+
+fn captain_draft(
+    pool: Vec<SignupData>,
+    signup_iter_order: &[i64],
+    rank_scores: &HashMap<i64, i64>,
+    team_count: usize,
+    team_size: usize,
+) -> TournamentResult<CaptainDraft> {
+    let signup_rank = signup_rank_index(signup_iter_order);
+    let players = pool
+        .iter()
+        .map(|signup| crate::balance::BalancePlayer {
+            id: signup.discord_id,
+            score: rank_scores.get(&signup.discord_id).copied(),
+            priority: false,
+            signup_order: signup_rank
+                .get(&signup.discord_id)
+                .copied()
+                .unwrap_or(usize::MAX),
+        })
+        .collect();
+    let result = crate::balance::balance_players(players, team_count, team_size)
+        .map_err(TournamentError::validation)?;
+    let by_id: HashMap<i64, SignupData> = pool
+        .into_iter()
+        .map(|signup| (signup.discord_id, signup))
+        .collect();
+    let pick = |id: i64| {
+        by_id
+            .get(&id)
+            .cloned()
+            .map(|mut signup| {
+                if let Some(score) = rank_scores.get(&id) {
+                    signup.rank_score = *score;
+                }
+                signup
+            })
+            .ok_or_else(|| TournamentError::validation("Solo-Anmeldung fehlt in der Captain-Wahl"))
+    };
+    let order = |id: i64| signup_rank.get(&id).copied().unwrap_or(usize::MAX);
+    let mut selected: Vec<(i64, f64)> = result
+        .teams
+        .iter()
+        .flat_map(|team| team.players.iter().map(|player| (player.id, player.score)))
+        .collect();
+    selected.sort_by(|left, right| {
+        right
+            .1
+            .total_cmp(&left.1)
+            .then_with(|| order(left.0).cmp(&order(right.0)))
+    });
+    let mut pool_players = selected.split_off(team_count.min(selected.len()));
+    pool_players.sort_by_key(|(id, _)| order(*id));
+    let to_signups = |players: &[(i64, f64)]| {
+        players
+            .iter()
+            .map(|(id, score)| pick(*id).map(|signup| (signup, *score)))
+            .collect::<TournamentResult<Vec<_>>>()
+    };
+    let mut waitlist = result
+        .waitlist
+        .iter()
+        .map(|player| pick(player.id))
+        .collect::<TournamentResult<Vec<_>>>()?;
+    waitlist.sort_by_key(|signup| order(signup.discord_id));
+    Ok(CaptainDraft {
+        captains: to_signups(&selected)?,
+        pool: to_signups(&pool_players)?,
+        waitlist,
+    })
+}
+
+fn signup_rank_index(signup_iter_order: &[i64]) -> HashMap<i64, usize> {
+    signup_iter_order
+        .iter()
+        .enumerate()
+        .map(|(index, discord_id)| (*discord_id, index))
+        .collect()
+}
+
+fn pick_seat(
+    signup: &SignupData,
+    score: f64,
+    signup_rank: &HashMap<i64, usize>,
+) -> super::captain_pick::PickSeat {
+    super::captain_pick::PickSeat {
+        signup_id: signup.id,
+        discord_id: signup.discord_id,
+        score,
+        signup_order: signup_rank
+            .get(&signup.discord_id)
+            .and_then(|index| i32::try_from(*index).ok())
+            .unwrap_or(i32::MAX),
+    }
+}
+
 fn not_enough_players() -> TournamentError {
     TournamentError::Conflict(
         "Zu wenige eingecheckte Spieler für zwei Teams. Der Check-in bleibt offen.".into(),
@@ -1117,11 +1219,21 @@ pub async fn finalize_checkin(
         ));
     }
 
+    let pick_state = super::captain_pick::pick_session_state(&mut tx, tournament_id).await?;
+    if pick_state == Some(super::captain_pick::PickSessionState::Active) {
+        return Err(TournamentError::Conflict(
+            "Die Captain-Wahl läuft noch. Nach dem letzten Pick geht es automatisch weiter.".into(),
+        ));
+    }
+    let completing_pick = pick_state.is_some();
+
     let can_fill_from_solos = fills_from_solos(tournament.invite_mode);
-    let auto_team_formation = can_fill_from_solos && params.fill_from_solos;
-    let keep_rosters = can_fill_from_solos && !params.fill_from_solos;
+    let auto_team_formation = can_fill_from_solos && params.fill_from_solos && !completing_pick;
+    let keep_rosters = (can_fill_from_solos && !params.fill_from_solos) || completing_pick;
     let team_formation = tournament.team_formation.effective(tournament.invite_mode);
-    let balance_by_rank = team_formation == TeamFormation::Auto;
+    let balance_by_rank = team_formation == TeamFormation::Auto && !completing_pick;
+    let captain_start = team_formation == TeamFormation::CaptainPick && !completing_pick;
+    let advance = params.advance_to_group_phase && !captain_start;
 
     let snapshot_token = snapshot_token_for_formation(
         snapshot_token_in_tx(&mut tx, tournament_id, tournament.status).await?,
@@ -1275,7 +1387,7 @@ pub async fn finalize_checkin(
         &pool_entries,
         &params.rank_scores,
     );
-    if params.confirm {
+    if params.confirm && !completing_pick {
         match params.expected_snapshot_token {
             None => {
                 return Err(TournamentError::validation(
@@ -1346,6 +1458,59 @@ pub async fn finalize_checkin(
                 });
             }
             waitlist = balanced.waitlist;
+        }
+    }
+    let mut captain_seats: Option<(
+        Vec<super::captain_pick::PickSeat>,
+        Vec<super::captain_pick::PickSeat>,
+    )> = None;
+    if captain_start && !pool_entries.is_empty() {
+        let size = formation_team_size(team_size)?;
+        if size < 2 {
+            return Err(TournamentError::validation(
+                "Die Captain-Wahl braucht mindestens zwei Spieler pro Team",
+            ));
+        }
+        let surviving = surviving_team_count(&team_order, &team_states, &checked_in_ids);
+        let team_count =
+            balanced_team_count(tournament.match_format, surviving, pool_entries.len(), size);
+        if team_count > 0 && pool_entries.len() >= team_count * size {
+            balance_run = Some((team_count as i64, size as i64));
+            let draft = captain_draft(
+                std::mem::take(&mut pool_entries),
+                &signup_iter_order,
+                &params.rank_scores,
+                team_count,
+                size,
+            )?;
+            let signup_rank = signup_rank_index(&signup_iter_order);
+            let mut captains = Vec::with_capacity(draft.captains.len());
+            for (signup, score) in draft.captains {
+                let captain_name =
+                    captain_team_name(&mut tx, tournament_id, signup.discord_id).await?;
+                let team_name = name_pool.from_captain(captain_name.as_deref());
+                added_players.push(AddedPlayer {
+                    team_id: None,
+                    team_name: team_name.clone(),
+                    discord_id: discord_id_to_string(signup.discord_id),
+                    discord_name: signup.discord_name.clone(),
+                    source: "new_team",
+                });
+                captains.push(pick_seat(&signup, score, &signup_rank));
+                created_teams.push(CreatedTeamPlan {
+                    name: team_name,
+                    captain_discord_id: signup.discord_id,
+                    members: vec![signup],
+                    team_id: None,
+                });
+            }
+            let seats = draft
+                .pool
+                .iter()
+                .map(|(signup, score)| pick_seat(signup, *score, &signup_rank))
+                .collect();
+            captain_seats = Some((captains, seats));
+            waitlist = draft.waitlist;
         }
     }
     let mut pool: std::collections::VecDeque<SignupData> = pool_entries.into();
@@ -1458,7 +1623,7 @@ pub async fn finalize_checkin(
 
     let final_team_count =
         team_order.len().saturating_sub(deleted_team_ids.len()) + created_teams.len();
-    if balance_by_rank && final_team_count < 2 {
+    if (balance_by_rank || captain_start) && final_team_count < 2 {
         return Err(not_enough_players());
     }
     if tournament.match_format == MatchFormat::SingleMatch && final_team_count > 2 {
@@ -1482,7 +1647,7 @@ pub async fn finalize_checkin(
         .iter()
         .filter(|w| !params.allowed_team_ids.contains(&w.team_id))
         .collect();
-    if params.confirm && !missing_allowed.is_empty() {
+    if params.confirm && !completing_pick && !missing_allowed.is_empty() {
         let labels = missing_allowed
             .iter()
             .map(|w| format!("{} ({}/{})", w.team_name, w.current, w.required))
@@ -1494,6 +1659,7 @@ pub async fn finalize_checkin(
     }
 
     let mut groups_created = 0i64;
+    let mut captain_pick_started = false;
     let mut matches_created = 0i64;
     let mut advanced_to_bracket = false;
     let mut entered_status: Option<TournamentStatus> = None;
@@ -1618,6 +1784,20 @@ pub async fn finalize_checkin(
             }
         }
 
+        if let Some((captains, seats)) = captain_seats.take() {
+            let mut lowest_first = Vec::with_capacity(captains.len());
+            for (plan, seat) in created_teams.iter().zip(captains) {
+                let team_id = plan.team_id.ok_or_else(|| {
+                    TournamentError::validation("Captain-Team wurde nicht angelegt")
+                })?;
+                lowest_first.push((team_id, seat));
+            }
+            lowest_first.reverse();
+            super::captain_pick::start_session_in_tx(&mut tx, tournament_id, &lowest_first, &seats)
+                .await?;
+            captain_pick_started = true;
+        }
+
         record_balance_run(&mut tx, tournament_id, balance_run, &waitlist).await?;
 
         // Captain-Sync je betroffenem Team (sortiert).
@@ -1628,7 +1808,7 @@ pub async fn finalize_checkin(
         }
 
         // Optionales Vorrücken.
-        if params.advance_to_group_phase {
+        if advance {
             if tournament_mode != tournament.tournament_mode {
                 store_resolved_mode(&mut tx, tournament_id, tournament_mode).await?;
             }
@@ -1724,7 +1904,9 @@ pub async fn finalize_checkin(
             "effective_bracket_format": effective_bracket_format,
             "tournament_mode": tournament_mode,
             "tournament_mode_auto": tournament.tournament_mode_auto,
-            "advanced_to_group_phase": params.advance_to_group_phase,
+            "advanced_to_group_phase": advance,
+            "captain_pick_started": captain_pick_started,
+            "completed_captain_pick": completing_pick,
             "advanced_to_bracket": advanced_to_bracket,
             "groups_created": groups_created,
             "matches_created": matches_created,
@@ -1772,22 +1954,22 @@ pub async fn finalize_checkin(
         tournament_mode_auto: tournament.tournament_mode_auto,
         dry_run: !params.confirm,
         snapshot_token,
-        groups_created: if params.confirm && params.advance_to_group_phase {
+        groups_created: if params.confirm && advance {
             Some(groups_created)
         } else {
             None
         },
-        matches_created: if params.confirm && params.advance_to_group_phase {
+        matches_created: if params.confirm && advance {
             Some(matches_created)
         } else {
             None
         },
-        advanced_to_group_phase: if params.confirm && params.advance_to_group_phase {
+        advanced_to_group_phase: if params.confirm && advance {
             Some(groups_created > 0)
         } else {
             None
         },
-        advanced_to_bracket: if params.confirm && params.advance_to_group_phase {
+        advanced_to_bracket: if params.confirm && advance {
             Some(advanced_to_bracket)
         } else {
             None
@@ -1801,6 +1983,7 @@ pub async fn finalize_checkin(
                 discord_name: s.discord_name.clone(),
             })
             .collect(),
+        captain_pick_started,
     };
 
     tx.commit().await?;

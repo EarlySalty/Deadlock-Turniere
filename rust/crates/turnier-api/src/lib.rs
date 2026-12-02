@@ -19,6 +19,7 @@ pub mod state;
 pub mod account;
 pub mod admin;
 pub mod auth;
+pub mod captain_pick;
 pub mod comp;
 pub mod consent;
 pub mod draft;

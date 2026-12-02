@@ -65,5 +65,12 @@ pub use persist::{
 };
 #[cfg(feature = "persist")]
 pub use persist::{
+    captain_pick_view, completed_pick_sessions_in_checkin, ensure_no_pick_session,
+    overdue_pick_sessions, pick_session_state, players_in_view, resolve_overdue_pick,
+    submit_captain_pick, CaptainPickView, PickError, PickOutcome, PickPlayerName, PickPoolEntry,
+    PickRecord, PickRequest, PickSessionState, PickSource, PickTeamView,
+};
+#[cfg(feature = "persist")]
+pub use persist::{
     insert_signup, insert_team, insert_team_member, lock_tournament_row, NewSignup, NewTeamMember,
 };

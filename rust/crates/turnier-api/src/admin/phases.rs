@@ -287,6 +287,7 @@ async fn finalize_checkin_route(
             "discord_name": p.discord_name,
         })).collect::<Vec<_>>(),
         "team_formation": result.team_formation,
+        "captain_pick_started": result.captain_pick_started,
         "waitlist": result.waitlist.iter().map(|p| json!({
             "discord_id": p.discord_id,
             "discord_name": p.discord_name,

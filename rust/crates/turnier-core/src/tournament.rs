@@ -177,6 +177,7 @@ impl TournamentCreate {
             .team_formation
             .unwrap_or_else(|| default_team_formation(self.invite_mode));
         formation.check_invite_mode(self.invite_mode)?;
+        check_captain_team_size(formation, self.team_size)?;
         self.team_formation = Some(formation);
         if self.match_format == MatchFormat::SingleMatch {
             self.bracket_format = BracketFormat::SingleElimination;
@@ -485,6 +486,13 @@ fn check_min_rank(rank: i64) -> Result<(), String> {
 }
 
 pub const TEAM_SIZE_MAX: i64 = 20;
+
+pub fn check_captain_team_size(formation: TeamFormation, team_size: i64) -> Result<(), String> {
+    if formation == TeamFormation::CaptainPick && team_size < 2 {
+        return Err("Die Captain-Wahl braucht mindestens zwei Spieler pro Team.".into());
+    }
+    Ok(())
+}
 
 pub fn check_team_size(v: i64) -> Result<(), String> {
     if (1..=TEAM_SIZE_MAX).contains(&v) {

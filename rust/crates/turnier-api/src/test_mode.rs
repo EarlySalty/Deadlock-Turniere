@@ -1125,10 +1125,12 @@ async fn advance_test_tournament(
 ) -> WebResult<()> {
     if body.advance_to != TestAdvance::Checkin {
         // Dry-Run für den Snapshot-Token, dann bestätigtes Vorrücken.
+        let rank_scores = crate::admin::phases::checkin_rank_scores(state, tournament_id).await?;
         let preview = turnier_engine::finalize_checkin(
             &state.pool,
             tournament_id,
             FinalizeCheckinParams {
+                rank_scores: rank_scores.clone(),
                 confirm: false,
                 ..Default::default()
             },
@@ -1138,6 +1140,7 @@ async fn advance_test_tournament(
             state,
             tournament_id,
             FinalizeCheckinParams {
+                rank_scores,
                 confirm: true,
                 actor_id: Some(actor_id),
                 expected_snapshot_token: Some(&preview.snapshot_token),

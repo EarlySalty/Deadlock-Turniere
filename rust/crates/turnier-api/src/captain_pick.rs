@@ -1,0 +1,233 @@
+use std::collections::HashSet;
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use turnier_engine::{
+    captain_pick_view, completed_pick_sessions_in_checkin, overdue_pick_sessions,
+    resolve_overdue_pick, submit_captain_pick, CaptainPickView, FinalizeCheckinParams,
+    FinalizeCheckinResult, PickError, PickOutcome, PickRequest, PickSessionState,
+};
+
+use crate::error::{WebError, WebResult};
+use crate::extract::{AuthUser, OptionalUser};
+use crate::state::AppState;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/tournaments/{tournament_id}/captain-pick",
+            get(captain_pick_route),
+        )
+        .route(
+            "/api/tournaments/{tournament_id}/captain-pick/picks",
+            post(submit_pick_route),
+        )
+}
+
+pub(crate) async fn submit_pick(
+    state: &AppState,
+    request: PickRequest,
+) -> Result<PickOutcome, PickError> {
+    let outcome = submit_captain_pick(&state.pool, request).await?;
+    if let PickOutcome::Completed(_) = outcome {
+        if let Err(error) = complete_captain_pick(state, request.tournament_id).await {
+            tracing::warn!(
+                tournament_id = request.tournament_id,
+                detail = %error.detail,
+                "Abschluss nach Captain-Wahl fehlgeschlagen, der Ticker versucht es erneut"
+            );
+        }
+    }
+    Ok(outcome)
+}
+
+pub(crate) async fn complete_captain_pick(
+    state: &AppState,
+    tournament_id: i64,
+) -> WebResult<FinalizeCheckinResult> {
+    crate::admin::phases::finalize_checkin_and_plan_lobbies(
+        state,
+        tournament_id,
+        FinalizeCheckinParams {
+            confirm: true,
+            advance_to_group_phase: true,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub(crate) fn pick_error(error: PickError) -> WebError {
+    match error {
+        PickError::Tournament(inner) => inner.into(),
+        other => {
+            let status =
+                StatusCode::from_u16(other.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            WebError::new(status, other.message())
+        }
+    }
+}
+
+pub fn spawn_captain_pick_worker(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(
+            state.config.scheduler.lobby_tick_seconds.max(1),
+        ));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut failing = HashSet::new();
+        loop {
+            interval.tick().await;
+            process_captain_pick_tick(&state, &mut failing).await;
+        }
+    });
+}
+
+pub async fn process_captain_pick_once(state: &AppState) -> usize {
+    process_captain_pick_tick(state, &mut HashSet::new()).await
+}
+
+async fn process_captain_pick_tick(state: &AppState, failing: &mut HashSet<i64>) -> usize {
+    let mut handled = 0;
+    match overdue_pick_sessions(&state.pool).await {
+        Ok(ids) => {
+            for tournament_id in ids {
+                match resolve_overdue_pick(&state.pool, tournament_id).await {
+                    Ok(Some(_)) => handled += 1,
+                    Ok(None) => {}
+                    Err(error) => {
+                        if failing.insert(-tournament_id) {
+                            tracing::warn!(tournament_id, %error, "Captain-Pick-Zeitablauf fehlgeschlagen");
+                        }
+                        continue;
+                    }
+                }
+                failing.remove(&-tournament_id);
+            }
+        }
+        Err(error) => tracing::warn!(%error, "Captain-Pick-Ticker konnte nicht lesen"),
+    }
+    match completed_pick_sessions_in_checkin(&state.pool).await {
+        Ok(ids) => {
+            for tournament_id in ids {
+                match complete_captain_pick(state, tournament_id).await {
+                    Ok(_) => {
+                        failing.remove(&tournament_id);
+                        handled += 1;
+                    }
+                    Err(error) => {
+                        if failing.insert(tournament_id) {
+                            tracing::warn!(
+                                tournament_id,
+                                detail = %error.detail,
+                                "Abschluss nach Captain-Wahl fehlgeschlagen"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, "Captain-Pick-Ticker konnte nicht lesen"),
+    }
+    handled
+}
+
+fn viewer_json(view: &CaptainPickView, viewer: Option<&str>) -> Value {
+    let Some(viewer) = viewer else {
+        return Value::Null;
+    };
+    let captain_team = view
+        .teams
+        .iter()
+        .find(|team| team.captain_id == viewer)
+        .map(|team| team.team_id);
+    let member_team = view
+        .teams
+        .iter()
+        .find(|team| team.members.iter().any(|member| member == viewer))
+        .map(|team| team.team_id);
+    let team_id = captain_team.or(member_team);
+    let my_turn = view.state == PickSessionState::Active
+        && captain_team.is_some()
+        && captain_team == view.team_on_turn;
+    json!({
+        "discord_id": viewer,
+        "is_captain": captain_team.is_some(),
+        "team_id": team_id,
+        "my_turn": my_turn,
+    })
+}
+
+pub(crate) fn captain_pick_body(view: Option<&CaptainPickView>, viewer: Option<&str>) -> Value {
+    let Some(view) = view else {
+        return json!({ "captain_pick": Value::Null, "viewer": Value::Null, "players": [] });
+    };
+    json!({
+        "captain_pick": view,
+        "viewer": viewer_json(view, viewer),
+        "players": view.players,
+    })
+}
+
+async fn captain_pick_route(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(tournament_id): Path<i64>,
+) -> WebResult<Json<Value>> {
+    let view = captain_pick_view(&state.pool, tournament_id).await?;
+    let viewer = user.as_ref().map(|user| user.discord_id.as_str());
+    Ok(Json(captain_pick_body(view.as_ref(), viewer)))
+}
+
+#[derive(Deserialize)]
+struct PickBody {
+    player_id: Value,
+    turn_index: i64,
+}
+
+fn parse_discord_id(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(text) => text.trim().parse().ok(),
+        Value::Number(number) => number.as_i64(),
+        _ => None,
+    }
+}
+
+async fn submit_pick_route(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(tournament_id): Path<i64>,
+    Json(body): Json<PickBody>,
+) -> WebResult<Json<Value>> {
+    let actor = user
+        .discord_id
+        .parse::<i64>()
+        .map_err(|_| WebError::forbidden("Du bist gerade nicht am Zug."))?;
+    let player = parse_discord_id(&body.player_id)
+        .ok_or_else(|| WebError::bad_request("Ungültige Spieler-ID"))?;
+    let outcome = submit_pick(
+        &state,
+        PickRequest {
+            tournament_id,
+            actor_discord_id: actor,
+            player_discord_id: player,
+            turn_index: body.turn_index,
+        },
+    )
+    .await
+    .map_err(pick_error)?;
+    let view = match outcome {
+        PickOutcome::Completed(_) => captain_pick_view(&state.pool, tournament_id)
+            .await?
+            .unwrap_or_else(|| outcome.into_view()),
+        other => other.into_view(),
+    };
+    Ok(Json(captain_pick_body(
+        Some(&view),
+        Some(user.discord_id.as_str()),
+    )))
+}
