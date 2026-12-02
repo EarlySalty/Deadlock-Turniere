@@ -9,6 +9,7 @@ pub mod error;
 pub mod optout;
 pub mod presets;
 pub mod proposals;
+pub mod quick;
 pub mod routine;
 pub mod signals;
 

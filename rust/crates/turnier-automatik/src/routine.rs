@@ -186,10 +186,12 @@ pub async fn ensure_routine_tournament(
           created_at, updated_at, invite_mode, tournament_mode, series_format, \
           exclude_from_leaderboard, reminder_offsets, tournament_game_mode, \
           auto_lobby_enabled, is_test, rules, final_series_format, match_objective, \
-          no_show_grace_minutes, start_reminder_offsets, source, preset_id) \
+          no_show_grace_minutes, start_reminder_offsets, source, preset_id, team_formation) \
          VALUES ($1, 'draft', $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now(), \
                  $11, $12, $13, false, $14, $15, true, false, $16, $17, $18, 10, $19, \
-                 'routine', $20) RETURNING id",
+                 'routine', $20, \
+                 (SELECT p.team_formation FROM turnier.tournament_presets p WHERE p.id = $20)) \
+         RETURNING id",
     )
     .bind(&preset.name)
     .bind(&preset.description_template)

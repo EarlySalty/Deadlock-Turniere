@@ -181,10 +181,11 @@ pub async fn create(pool: &Pool, preset: &NewPreset) -> AutomatikResult<Preset> 
 
 /// Listet alle Presets, stabil nach ID sortiert.
 pub async fn list(pool: &Pool) -> AutomatikResult<Vec<Preset>> {
-    let rows =
-        sqlx::query_as::<_, PresetRow>("SELECT * FROM turnier.tournament_presets ORDER BY id")
-            .fetch_all(pool)
-            .await?;
+    let rows = sqlx::query_as::<_, PresetRow>(
+        "SELECT * FROM turnier.tournament_presets WHERE purpose = 'routine' ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
@@ -195,7 +196,7 @@ pub async fn list_active_by_category(
 ) -> AutomatikResult<Vec<Preset>> {
     let rows = sqlx::query_as::<_, PresetRow>(
         "SELECT * FROM turnier.tournament_presets \
-         WHERE category = $1 AND active = true ORDER BY id",
+         WHERE category = $1 AND active = true AND purpose = 'routine' ORDER BY id",
     )
     .bind(category)
     .fetch_all(pool)

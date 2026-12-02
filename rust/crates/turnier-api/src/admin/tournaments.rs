@@ -326,7 +326,6 @@ struct PugSettingsPatch {
     invite_mode: InviteMode,
     team_formation: TeamFormation,
     match_format: MatchFormat,
-    discord_mirror: bool,
 }
 
 type PugUpdate = (&'static str, Value, PatchBind);
@@ -337,7 +336,6 @@ impl PugSettingsPatch {
             invite_mode: row.try_get("invite_mode")?,
             team_formation: row.try_get("team_formation")?,
             match_format: row.try_get("match_format")?,
-            discord_mirror: row.try_get("discord_mirror")?,
         })
     }
 
@@ -396,16 +394,8 @@ impl PugSettingsPatch {
                 PatchBind::I64(Some(value)),
             ));
         }
-        match body.discord_mirror {
-            Some(value) => {
-                turnier_core::tournament::check_discord_mirror(value, invite_mode)
-                    .map_err(WebError::bad_request)?;
-                out.push(("discord_mirror", json!(value), PatchBind::Bool(value)));
-            }
-            None if self.discord_mirror && invite_mode != InviteMode::SoloOnly => {
-                out.push(("discord_mirror", json!(false), PatchBind::Bool(false)));
-            }
-            None => {}
+        if let Some(value) = body.discord_mirror {
+            out.push(("discord_mirror", json!(value), PatchBind::Bool(value)));
         }
         Ok(out)
     }

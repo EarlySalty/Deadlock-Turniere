@@ -176,7 +176,6 @@ impl TournamentCreate {
             .unwrap_or_else(|| default_team_formation(self.invite_mode));
         formation.check_invite_mode(self.invite_mode)?;
         self.team_formation = Some(formation);
-        check_discord_mirror(self.discord_mirror, self.invite_mode)?;
         if self.match_format == MatchFormat::SingleMatch {
             self.bracket_format = BracketFormat::SingleElimination;
             self.force_tournament_mode = Some(TournamentMode::BracketOnly);
@@ -473,15 +472,6 @@ pub fn check_captain_pick_seconds(value: i64) -> Result<(), String> {
             "Ungültige Zeit pro Captain-Pick (erlaubt: {CAPTAIN_PICK_SECONDS_MIN} bis {CAPTAIN_PICK_SECONDS_MAX} Sekunden)"
         ))
     }
-}
-
-pub fn check_discord_mirror(discord_mirror: bool, invite_mode: InviteMode) -> Result<(), String> {
-    if discord_mirror && invite_mode != InviteMode::SoloOnly {
-        return Err(
-            "Die Discord-Spiegelung gibt es nur für Turniere mit Solo-Anmeldungen.".to_string(),
-        );
-    }
-    Ok(())
 }
 
 fn check_min_rank(rank: i64) -> Result<(), String> {
