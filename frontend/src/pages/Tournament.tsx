@@ -31,6 +31,7 @@ import LoginButton from '@/components/auth/LoginButton'
 import LiveNow from '@/components/tournament/LiveNow'
 import TournamentDescription from '@/components/tournament/TournamentDescription'
 import CaptainPickBoard from '@/components/tournament/CaptainPickBoard'
+import { useCaptainPick } from '@/hooks/usePug'
 import SingleMatchCard from '@/components/tournament/SingleMatchCard'
 import { effectiveFormation, isCaptainPick, isSingleMatch } from '@/lib/pugSettings'
 import { whenLabel } from '@/lib/whenLabel'
@@ -184,6 +185,9 @@ export default function Tournament() {
   const { id } = useParams<{ id: string }>()
   const tournamentId = Number(id)
   const { data: tournament, isLoading } = useTournament(tournamentId)
+  const showPickBoard = Boolean(tournament && isCaptainPick(tournament) && ['checkin', 'bracket'].includes(tournament.status))
+  const { data: captainView } = useCaptainPick(tournamentId, showPickBoard)
+  const pickInProgress = tournament?.status === 'checkin' && Boolean(captainView?.captain_pick)
   const { data: checkinStatus } = useCheckinStatus(tournamentId)
   const { isLoggedIn } = useAuth()
   const queryClient = useQueryClient()
@@ -213,7 +217,7 @@ export default function Tournament() {
 
   const { data: cachedStatus } = useMyTournamentStatus(tournamentId, isLoggedIn)
   const myStatus = isLoggedIn ? cachedStatus : undefined
-  const { data: myInvitations } = useMyInvitations(tournamentId, isLoggedIn && !myStatus?.team_id)
+  const { data: myInvitations } = useMyInvitations(tournamentId, isLoggedIn && !myStatus?.team_id && !pickInProgress)
   const { data: consent } = useConsent(isLoggedIn)
 
   const createTeamMutation = useCreateTeam()
@@ -275,8 +279,8 @@ export default function Tournament() {
   const soloSignups = tournament.signups.filter((signup) => signup.team_id === null)
   const tournamentStart = plannedTournamentStart(tournament)
   const champion = tournamentChampion(tournament)
-  const isSignupOpen = tournament.registration_open
-  const isCheckinPhase = tournament.status === 'checkin'
+  const isSignupOpen = tournament.registration_open && !pickInProgress
+  const isCheckinPhase = tournament.status === 'checkin' && !pickInProgress
   const soloOnly = tournament.invite_mode === 'solo_only'
   const formation = effectiveFormation(tournament)
   const soloTeamsBy = formation === 'auto'
@@ -438,7 +442,12 @@ export default function Tournament() {
 
       <section className="relative overflow-hidden rounded-lg border-b border-white/5 pb-6 sm:pb-12">
         <div className="absolute top-0 right-0 p-4">
-          <Badge status={tournament.status} mode={tournament.tournament_mode} className="scale-110" />
+          <Badge
+            status={tournament.status}
+            mode={tournament.tournament_mode}
+            label={pickInProgress ? 'Captain-Pick' : singleMatch && tournament.status === 'bracket' ? 'Match' : undefined}
+            className="scale-110"
+          />
         </div>
         <div className="space-y-4">
           <div className="flex items-center gap-3">
@@ -533,7 +542,7 @@ export default function Tournament() {
           </Card>
         )}
 
-        {isLoggedIn && !myStatus?.team_id && myInvitations && myInvitations.length > 0 && (
+        {isLoggedIn && !pickInProgress && !myStatus?.team_id && myInvitations && myInvitations.length > 0 && (
           <Card className="p-6 border-primary/20 bg-primary/5">
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-primary">
@@ -582,12 +591,14 @@ export default function Tournament() {
         )}
       </div>
 
-      <LiveNow
-        tournament={tournament}
-        start={tournamentStart}
-        canOpen={(phase) => phase !== activeTab && availableTabs.some((tab) => tab.key === phase)}
-        onOpen={setActiveTab}
-      />
+      {!pickInProgress && (
+        <LiveNow
+          tournament={tournament}
+          start={tournamentStart}
+          canOpen={(phase) => phase !== activeTab && availableTabs.some((tab) => tab.key === phase)}
+          onOpen={setActiveTab}
+        />
+      )}
 
       <div className="relative">
       <div role="tablist" aria-label="Turnierbereiche" className="flex gap-1 overflow-x-auto border-b border-white/5 pb-px pr-8 sm:pr-0">
@@ -635,9 +646,7 @@ export default function Tournament() {
       >
         {activeTab === 'übersicht' && (
           <div className="space-y-8">
-            {isCaptainPick(tournament) && (
-              <CaptainPickBoard tournamentId={tournamentId} enabled={isCheckinPhase || tournament.status === 'bracket'} />
-            )}
+            {showPickBoard && <CaptainPickBoard tournamentId={tournamentId} view={captainView ?? null} />}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               <div className="md:col-span-2 space-y-8">
                 <Card className="p-8 space-y-6">

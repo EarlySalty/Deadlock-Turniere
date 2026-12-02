@@ -1279,6 +1279,12 @@ pub async fn finalize_checkin(
     .bind(tournament_id)
     .fetch_all(&mut *tx)
     .await?;
+    if captain_start && !member_rows.is_empty() {
+        return Err(TournamentError::Conflict(
+            "Löse die bestehenden Teams im Team-Builder auf, bevor der Captain-Pick startet."
+                .into(),
+        ));
+    }
     let mut members_by_team: HashMap<i64, Vec<MemberData>> = HashMap::new();
     for row in &member_rows {
         members_by_team
@@ -1464,54 +1470,52 @@ pub async fn finalize_checkin(
         Vec<super::captain_pick::PickSeat>,
         Vec<super::captain_pick::PickSeat>,
     )> = None;
-    if captain_start && !pool_entries.is_empty() {
+    if captain_start {
         let size = formation_team_size(team_size)?;
         if size < 2 {
             return Err(TournamentError::validation(
                 "Die Captain-Wahl braucht mindestens zwei Spieler pro Team",
             ));
         }
-        let surviving = surviving_team_count(&team_order, &team_states, &checked_in_ids);
-        let team_count =
-            balanced_team_count(tournament.match_format, surviving, pool_entries.len(), size);
-        if team_count > 0 && pool_entries.len() >= team_count * size {
-            balance_run = Some((team_count as i64, size as i64));
-            let draft = captain_draft(
-                std::mem::take(&mut pool_entries),
-                &signup_iter_order,
-                &params.rank_scores,
-                team_count,
-                size,
-            )?;
-            let signup_rank = signup_rank_index(&signup_iter_order);
-            let mut captains = Vec::with_capacity(draft.captains.len());
-            for (signup, score) in draft.captains {
-                let captain_name =
-                    captain_team_name(&mut tx, tournament_id, signup.discord_id).await?;
-                let team_name = name_pool.from_captain(captain_name.as_deref());
-                added_players.push(AddedPlayer {
-                    team_id: None,
-                    team_name: team_name.clone(),
-                    discord_id: discord_id_to_string(signup.discord_id),
-                    discord_name: signup.discord_name.clone(),
-                    source: "new_team",
-                });
-                captains.push(pick_seat(&signup, score, &signup_rank));
-                created_teams.push(CreatedTeamPlan {
-                    name: team_name,
-                    captain_discord_id: signup.discord_id,
-                    members: vec![signup],
-                    team_id: None,
-                });
-            }
-            let seats = draft
-                .pool
-                .iter()
-                .map(|(signup, score)| pick_seat(signup, *score, &signup_rank))
-                .collect();
-            captain_seats = Some((captains, seats));
-            waitlist = draft.waitlist;
+        let team_count = balanced_team_count(tournament.match_format, 0, pool_entries.len(), size);
+        if team_count < 2 || pool_entries.len() < team_count * size {
+            return Err(not_enough_players());
         }
+        balance_run = Some((team_count as i64, size as i64));
+        let draft = captain_draft(
+            std::mem::take(&mut pool_entries),
+            &signup_iter_order,
+            &params.rank_scores,
+            team_count,
+            size,
+        )?;
+        let signup_rank = signup_rank_index(&signup_iter_order);
+        let mut captains = Vec::with_capacity(draft.captains.len());
+        for (signup, score) in draft.captains {
+            let captain_name = captain_team_name(&mut tx, tournament_id, signup.discord_id).await?;
+            let team_name = name_pool.from_captain(captain_name.as_deref());
+            added_players.push(AddedPlayer {
+                team_id: None,
+                team_name: team_name.clone(),
+                discord_id: discord_id_to_string(signup.discord_id),
+                discord_name: signup.discord_name.clone(),
+                source: "new_team",
+            });
+            captains.push(pick_seat(&signup, score, &signup_rank));
+            created_teams.push(CreatedTeamPlan {
+                name: team_name,
+                captain_discord_id: signup.discord_id,
+                members: vec![signup],
+                team_id: None,
+            });
+        }
+        let seats = draft
+            .pool
+            .iter()
+            .map(|(signup, score)| pick_seat(signup, *score, &signup_rank))
+            .collect();
+        captain_seats = Some((captains, seats));
+        waitlist = draft.waitlist;
     }
     let mut pool: std::collections::VecDeque<SignupData> = pool_entries.into();
 

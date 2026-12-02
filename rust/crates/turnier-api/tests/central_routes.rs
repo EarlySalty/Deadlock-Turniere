@@ -3665,6 +3665,34 @@ async fn auto_single_match_confirm_creates_one_match() {
 }
 
 #[tokio::test]
+async fn captain_pick_refuses_prebuilt_rosters_without_changing_them() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_pug(&ctx.pool, "PUG mit bestehendem Team", 2, "captain_pick").await;
+    let team = seed_team(
+        &ctx.pool,
+        tournament,
+        "Existing roster",
+        "910000000000020000",
+    )
+    .await;
+    let path = format!("/api/admin/tournaments/{tournament}/finalize-checkin");
+    let (status, body) =
+        send_json(&ctx.app, Some(&admin), Method::POST, &path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["detail"]
+        .as_str()
+        .unwrap()
+        .contains("bestehenden Teams"));
+    assert_eq!(roster_size(&ctx.pool, team).await, 1);
+    assert_eq!(tournament_status_of(&ctx.pool, tournament).await, "checkin");
+    assert!(turnier_engine::captain_pick_view(&ctx.pool, tournament)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
 async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     let ctx = setup().await;
     let state = build_test_state(&ctx.pool).await;
@@ -3805,10 +3833,57 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     .execute(&ctx.pool)
     .await
     .expect("expire turn");
-    assert_eq!(
-        turnier_api::captain_pick::process_captain_pick_once(&state).await,
-        2
-    );
+    sqlx::query(
+        "UPDATE turnier.tournaments SET is_test=false, auto_lobby_enabled=true WHERE id=$1",
+    )
+    .bind(tournament)
+    .execute(&ctx.pool)
+    .await
+    .expect("enable lobby in disposable database");
+    let processed = tokio::time::timeout(
+        Duration::from_secs(8),
+        turnier_api::captain_pick::process_captain_pick_once(&state),
+    )
+    .await
+    .expect("captain completion must return without waiting for Steam");
+    assert_eq!(processed, 2);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let lobby_task: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM steam.steam_tasks WHERE type='GC_CREATE_CUSTOM_LOBBY' AND payload->>'tournament_id'=$1",
+            )
+            .bind(tournament.to_string())
+            .fetch_optional(&ctx.pool)
+            .await
+            .expect("find lobby task");
+            if let Some(task_id) = lobby_task {
+                sqlx::query("UPDATE steam.steam_tasks SET status='DONE', result=$1 WHERE id=$2")
+                    .bind(json!({"party_id":"fixture-pug-party","party_code":"fixture-pug-code"}))
+                    .bind(task_id)
+                    .execute(&ctx.pool)
+                    .await
+                    .expect("finish lobby task");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        loop {
+            let lobby_id: Option<String> = sqlx::query_scalar(
+                "SELECT steam_party_id FROM turnier.bracket_matches WHERE tournament_id=$1",
+            )
+            .bind(tournament)
+            .fetch_one(&ctx.pool)
+            .await
+            .expect("read lobby");
+            if let Some(id) = lobby_id {
+                assert_eq!(id, "fixture-pug-party");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("lobby must be recorded after captain completion returns");
 
     let (status, done) = send_json(&ctx.app, None, Method::GET, &view_path, None).await;
     assert_eq!(status, StatusCode::OK, "{done}");

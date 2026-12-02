@@ -4,6 +4,7 @@ import type { TournamentStatus } from '@/types/tournament'
 interface BadgeProps {
   status: TournamentStatus
   mode?: string | null
+  label?: string
   className?: string
 }
 
@@ -17,12 +18,12 @@ const statusConfig: Record<TournamentStatus, { label: string; style: string }> =
   archived: { label: 'Archiviert', style: 'border-white/10 text-muted bg-white/5' },
 }
 
-export default function Badge({ status, mode, className = '' }: BadgeProps) {
+export default function Badge({ status, mode, label, className = '' }: BadgeProps) {
   const config = statusConfig[status]
-  const label = status === 'group_phase' && isLeague(mode) ? 'Läuft' : config.label
+  const statusLabel = label ?? (status === 'group_phase' && isLeague(mode) ? 'Läuft' : config.label)
   return (
     <span className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-semibold ${config.style} ${className}`}>
-      {label}
+      {statusLabel}
     </span>
   )
 }

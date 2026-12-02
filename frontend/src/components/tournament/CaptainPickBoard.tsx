@@ -11,7 +11,8 @@ import type { CaptainPickSession, CaptainPickView } from '@/types/tournament'
 
 interface CaptainPickBoardProps {
   tournamentId: number
-  enabled: boolean
+  enabled?: boolean
+  view?: CaptainPickView | null
   readOnly?: boolean
   adminNote?: string
 }
@@ -62,18 +63,19 @@ function turnSentence(session: CaptainPickSession, names: PlayerNames, myTurn: b
   return `Pick ${session.turn_index + 1} von ${session.total_turns}: ${captain} wählt für ${team?.name ?? 'das eigene Team'}.`
 }
 
-export default function CaptainPickBoard({ tournamentId, enabled, readOnly = false, adminNote }: CaptainPickBoardProps) {
-  const query = useCaptainPick(tournamentId, enabled)
+export default function CaptainPickBoard({ tournamentId, enabled = true, view, readOnly = false, adminNote }: CaptainPickBoardProps) {
+  const query = useCaptainPick(tournamentId, enabled && view === undefined)
   const pick = useSubmitCaptainPick(tournamentId)
-  const names = usePlayerNames(query.data)
-  const session = query.data?.captain_pick ?? null
+  const data = view === undefined ? query.data : view ?? undefined
+  const names = usePlayerNames(data)
+  const session = data?.captain_pick ?? null
   const active = session?.state === 'active'
   const now = useNow(active)
   useRefreshOnFinish(tournamentId, session?.state)
 
   if (!session) return null
 
-  const viewer = query.data?.viewer ?? null
+  const viewer = data?.viewer ?? null
   const myTurn = active && !readOnly && viewer?.my_turn === true
   const remaining = active ? secondsLeft(session.deadline, now) : null
   const timeoutPicks = new Set(session.picks.filter((entry) => entry.source === 'timeout').map((entry) => entry.discord_id))

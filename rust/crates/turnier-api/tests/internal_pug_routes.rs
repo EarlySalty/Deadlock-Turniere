@@ -283,6 +283,44 @@ async fn approval_is_atomic_idempotent_and_stale_starts_stay_pending() {
 }
 
 #[tokio::test]
+async fn quick_presets_are_hidden_from_routine_preset_endpoints() {
+    let fx = fixture().await;
+    let preset = quick_preset(&fx.app).await;
+    let preset_id = preset["id"].as_i64().unwrap();
+    approved_tournament(&fx.app).await;
+    let session = turnier_auth::create_session(&fx.pool, ORGA, "Orga", "", &[ORGA_ROLE.into()])
+        .await
+        .unwrap();
+    let routine = format!("/api/admin/presets/{preset_id}");
+    for (method, path, body) in [
+        (Method::GET, routine.clone(), Value::Null),
+        (Method::DELETE, routine.clone(), Value::Null),
+        (
+            Method::PATCH,
+            format!("{routine}/active"),
+            json!({"active":false}),
+        ),
+        (
+            Method::PUT,
+            routine,
+            json!({
+                "name":"Edited quick preset",
+                "category":"fun",
+                "config":{
+                    "team_size":6, "bracket_format":"single_elimination", "series_format":1,
+                    "tournament_mode":"bracket_only", "tournament_game_mode":"standard",
+                    "match_objective":"auto", "invite_mode":"solo_only"
+                }
+            }),
+        ),
+    ] {
+        let (status, response) = call(&fx.app, Some(&session), false, method, &path, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {response}");
+    }
+    assert_eq!(quick_preset(&fx.app).await, preset);
+}
+
+#[tokio::test]
 async fn discord_actions_share_the_website_signup_path() {
     let fx = fixture().await;
     let tournament = approved_tournament(&fx.app).await;

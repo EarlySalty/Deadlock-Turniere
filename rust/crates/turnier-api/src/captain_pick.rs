@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use turnier_engine::{
-    captain_pick_view, completed_pick_sessions_in_checkin, overdue_pick_sessions,
+    captain_pick_view, completed_pick_sessions_in_checkin, finalize_checkin, overdue_pick_sessions,
     resolve_overdue_pick, submit_captain_pick, CaptainPickView, FinalizeCheckinParams,
     FinalizeCheckinResult, PickError, PickOutcome, PickRequest, PickSessionState,
 };
@@ -50,8 +50,8 @@ pub(crate) async fn complete_captain_pick(
     state: &AppState,
     tournament_id: i64,
 ) -> WebResult<FinalizeCheckinResult> {
-    crate::admin::phases::finalize_checkin_and_plan_lobbies(
-        state,
+    let result = finalize_checkin(
+        &state.pool,
         tournament_id,
         FinalizeCheckinParams {
             confirm: true,
@@ -59,7 +59,15 @@ pub(crate) async fn complete_captain_pick(
             ..Default::default()
         },
     )
-    .await
+    .await?;
+    if let Some(entered) = result.entered_status {
+        let match_manager = state.match_manager.clone();
+        tokio::spawn(async move {
+            turnier_scheduler::schedule_lobbies_best_effort(&match_manager, tournament_id, entered)
+                .await;
+        });
+    }
+    Ok(result)
 }
 
 pub(crate) fn pick_error(error: PickError) -> WebError {
