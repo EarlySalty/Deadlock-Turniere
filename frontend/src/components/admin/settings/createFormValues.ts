@@ -77,6 +77,8 @@ export function templateFromTournament(tournament: TournamentDetail): CreateTemp
         inviteWindowStart: '',
         inviteWindowEnd: '',
         noShowGrace: tournament.no_show_grace_minutes,
+        requireSteamLink: tournament.require_steam_link ?? false,
+        minRank: tournament.min_rank ?? null,
         excludeFromLeaderboard: tournament.exclude_from_leaderboard,
       },
       gameRules: {

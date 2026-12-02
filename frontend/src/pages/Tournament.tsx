@@ -1,3 +1,4 @@
+import { RANK_NAMES } from '@/lib/rankLabel'
 import { Fragment, useState, useEffect } from 'react'
 import { pluralize, registrationSummary } from '@/lib/countLabel'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -659,10 +660,21 @@ export default function Tournament() {
                         </Button>
                      </div>
 
+                     {(tournament.require_steam_link || tournament.min_rank != null) && (
+                       <div className="flex flex-wrap gap-2 text-sm">
+                         {tournament.require_steam_link && <span className="rounded-full border border-primary/40 px-3 py-1 text-primary">Steam-Verknüpfung erforderlich</span>}
+                         {tournament.min_rank != null && <span className="rounded-full border border-primary/40 px-3 py-1 text-primary">Mindestrang: {RANK_NAMES[tournament.min_rank - 1]}</span>}
+                       </div>
+                     )}
+
                      {!isLoggedIn ? (
                         <div className="text-center py-6 space-y-4">
                            <LoginButton />
-                           <form className="mx-auto max-w-sm space-y-3 text-left" onSubmit={(event) => {
+                           {tournament.require_steam_link || tournament.min_rank != null ? (
+                             <p className="text-sm text-muted">{tournament.require_steam_link
+                               ? 'Für dieses Turnier ist ein Discord-Login mit verknüpftem Steam-Konto erforderlich.'
+                               : 'Für dieses Turnier ist ein Discord-Login erforderlich, damit dein Deadlock-Rang geprüft werden kann.'}</p>
+                           ) : <form className="mx-auto max-w-sm space-y-3 text-left" onSubmit={(event) => {
                              event.preventDefault()
                              if (guestName.trim()) guestLogin.mutate(guestName.trim())
                            }}>
@@ -677,7 +689,7 @@ export default function Tournament() {
                                {guestLogin.isPending ? 'Wird angemeldet…' : 'Mit Namen teilnehmen'}
                              </Button>
                              {guestLogin.isError && <p role="alert" className="text-sm text-red-400">{guestLogin.error.message}</p>}
-                           </form>
+                           </form>}
                         </div>
                      ) : !userTeam && !userHasSoloSignup ? (
                         <div className="space-y-4">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import SoloBalancePanel from '@/components/admin/SoloBalancePanel'
 import { latestActionError } from '@/lib/latestError'
 import { starterCount } from '@/lib/lineup'
@@ -7,27 +7,17 @@ import Button from '@/components/ui/Button'
 import { useAuth } from '@/hooks/useAuth'
 import {
   useAddMember,
-  useAssignSignupToAdminTeam,
-  useChangeAdminCaptain,
-  useCreateAdminTeam,
-  useDeleteAdminSignup,
   useDeleteAdminTeam,
-  useMoveAdminTeamMember,
   useRemoveAdminTeamMember,
   useSetAdminMemberLineup,
-  useRenameAdminTeam,
   useSetAdminRecruitingStatus,
 } from '@/hooks/useTournament'
 import type { Team, TeamMember, TournamentSignup, RecruitmentStatus } from '@/types/tournament'
 import {
   AlertCircle,
-  ArrowRightLeft,
-  Crown,
-  Plus,
   Trash2,
   UserMinus,
   UserPlus,
-  Users,
 } from 'lucide-react'
 import { playerName } from '@/lib/playerName'
 
@@ -69,95 +59,42 @@ export default function ParticipantManager({
 }: ParticipantManagerProps) {
   const { user } = useAuth()
   const addMemberMutation = useAddMember(tournamentId)
-  const createTeamMutation = useCreateAdminTeam()
-  const renameTeamMutation = useRenameAdminTeam()
   const deleteTeamMutation = useDeleteAdminTeam()
-  const changeCaptainMutation = useChangeAdminCaptain()
   const removeMemberMutation = useRemoveAdminTeamMember()
   const lineupMutation = useSetAdminMemberLineup()
   const capacity = teamSize + benchSlots
-  const moveMemberMutation = useMoveAdminTeamMember()
-  const assignSignupMutation = useAssignSignupToAdminTeam()
-  const deleteSignupMutation = useDeleteAdminSignup()
   const recruitingMutation = useSetAdminRecruitingStatus(tournamentId)
 
-  const [newTeamName, setNewTeamName] = useState('')
-  const [renameValues, setRenameValues] = useState<Record<number, string>>({})
-  const [moveTargets, setMoveTargets] = useState<Record<string, string>>({})
-  const [signupTargets, setSignupTargets] = useState<Record<number, string>>({})
   const [replacementTeam, setReplacementTeam] = useState<Team | null>(null)
   const [replacementDiscordId, setReplacementDiscordId] = useState('')
   const [replacementDiscordName, setReplacementDiscordName] = useState('')
   const [feedback, setFeedback] = useState('')
 
-  const pendingSignups = useMemo(
-    () => signups.filter((signup) => signup.team_id === null),
-    [signups]
-  )
+  const [selectedTeamId, setSelectedTeamId] = useState('')
+  const [selectedMemberId, setSelectedMemberId] = useState('')
   const canAddReplacementPlayers = user?.is_admin === true
   const showDiscordIds = user?.is_admin === true
 
   const error = latestActionError([
     addMemberMutation,
-    createTeamMutation,
-    renameTeamMutation,
     deleteTeamMutation,
-    changeCaptainMutation,
     removeMemberMutation,
     lineupMutation,
-    moveMemberMutation,
-    assignSignupMutation,
-    deleteSignupMutation,
     recruitingMutation,
   ])
 
   const isBusy =
     addMemberMutation.isPending ||
-    createTeamMutation.isPending ||
-    renameTeamMutation.isPending ||
     deleteTeamMutation.isPending ||
-    changeCaptainMutation.isPending ||
     removeMemberMutation.isPending ||
     lineupMutation.isPending ||
-    moveMemberMutation.isPending ||
-    assignSignupMutation.isPending ||
-    deleteSignupMutation.isPending ||
     recruitingMutation.isPending
-
-  const handleCreateTeam = () => {
-    if (!newTeamName.trim()) return
-    createTeamMutation.mutate(
-      { tournamentId, name: newTeamName.trim() },
-      {
-        onSuccess: () => {
-          setFeedback('Team wurde erstellt.')
-          setNewTeamName('')
-        },
-      }
-    )
-  }
-
-  const handleRenameTeam = (teamId: number) => {
-    const name = renameValues[teamId]?.trim()
-    if (!name) return
-    renameTeamMutation.mutate(
-      { tournamentId, teamId, name },
-      { onSuccess: () => setFeedback('Teamname gespeichert.') }
-    )
-  }
 
   const handleDeleteTeam = (teamId: number, teamName: string) => {
     if (!window.confirm(`Team "${teamName}" wirklich löschen?`)) return
     deleteTeamMutation.mutate(
       { tournamentId, teamId },
       { onSuccess: () => setFeedback('Team wurde gelöscht.') }
-    )
-  }
-
-  const handleChangeCaptain = (teamId: number, discordId: string) => {
-    changeCaptainMutation.mutate(
-      { tournamentId, teamId, discordId },
-      { onSuccess: () => setFeedback('Captain wurde aktualisiert.') }
     )
   }
 
@@ -181,47 +118,6 @@ export default function ParticipantManager({
     lineupMutation.mutate(
       { tournamentId, teamId, discordId: member.discord_id, isBench: !member.is_bench },
       { onSuccess: () => setFeedback(member.is_bench ? 'Spieler steht jetzt in der Startaufstellung.' : 'Spieler sitzt jetzt auf der Ersatzbank.') }
-    )
-  }
-
-  const handleMoveMember = (fromTeamId: number, member: TeamMember) => {
-    const key = `${fromTeamId}:${member.discord_id}`
-    const targetTeamId = Number(moveTargets[key])
-    if (!targetTeamId) return
-    moveMemberMutation.mutate(
-      {
-        tournamentId,
-        targetTeamId,
-        data: { from_team_id: fromTeamId, discord_id: member.discord_id },
-      },
-      {
-        onSuccess: () => {
-          setFeedback('Spieler wurde verschoben.')
-          setMoveTargets((current) => ({ ...current, [key]: '' }))
-        },
-      }
-    )
-  }
-
-  const handleAssignSignup = (signupId: number) => {
-    const teamId = Number(signupTargets[signupId])
-    if (!teamId) return
-    assignSignupMutation.mutate(
-      { tournamentId, teamId, signupId },
-      {
-        onSuccess: () => {
-          setFeedback('Solo-Anmeldung wurde einem Team zugewiesen.')
-          setSignupTargets((current) => ({ ...current, [signupId]: '' }))
-        },
-      }
-    )
-  }
-
-  const handleDeleteSignup = (signupId: number, label: string) => {
-    if (!window.confirm(`Solo-Anmeldung von ${label} löschen?`)) return
-    deleteSignupMutation.mutate(
-      { tournamentId, signupId },
-      { onSuccess: () => setFeedback('Solo-Anmeldung wurde gelöscht.') }
     )
   }
 
@@ -256,33 +152,12 @@ export default function ParticipantManager({
         />
       )}
       <Card className="p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Users size={18} className="text-primary" />
-          <h2 className="text-lg font-semibold text-foreground">Teams & Teilnehmer</h2>
-        </div>
-        <p className="text-sm text-muted">
-          Teams erstellen, Spieler verschieben, Captains setzen und offene Solo-Anmeldungen zuweisen.
-        </p>
-        {canAddReplacementPlayers && replacementsOpen && (
-          <p className="text-sm text-muted">
-            Ersatzspieler werden direkt über die jeweilige Teamkarte hinzugefügt.
-          </p>
-        )}
-
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            type="text"
-            value={newTeamName}
-            onChange={(event) => setNewTeamName(event.target.value)}
-            placeholder="Neues Team anlegen..."
-            className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-          />
-          <Button variant="primary" size="sm" disabled={isBusy || !newTeamName.trim()} onClick={handleCreateTeam}>
-            <Plus size={14} />
-            {createTeamMutation.isPending ? 'Erstellt...' : 'Team erstellen'}
-          </Button>
-        </div>
-
+        <label className="block text-sm text-foreground" htmlFor="additional-team-actions">Team für weitere Aktionen auswählen</label>
+        <select id="additional-team-actions" value={selectedTeamId} onChange={(event) => { setSelectedTeamId(event.target.value); setSelectedMemberId('') }}
+          className="w-full rounded-lg border border-border bg-card p-2 text-foreground">
+          <option value="">Team auswählen</option>
+          {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+        </select>
         {feedback && (
           <div className="rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400">
             {feedback}
@@ -297,91 +172,12 @@ export default function ParticipantManager({
         )}
       </Card>
 
-      <Card className="p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-semibold text-foreground">Offene Solo-Anmeldungen</h3>
-            <p className="text-sm text-muted">{pendingSignups.length} wartend auf Team-Zuweisung</p>
-          </div>
-        </div>
-
-        {pendingSignups.length === 0 ? (
-          <p className="text-sm text-muted">Keine offenen Solo-Anmeldungen vorhanden.</p>
-        ) : (
-          <div className="space-y-3">
-            {pendingSignups.map((signup) => (
-              <div key={signup.id} className="rounded-xl border border-border bg-background/60 p-4">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="min-w-0 space-y-1">
-                    <div className="break-words font-medium text-foreground">{playerName(signup.discord_name)}</div>
-                    {showDiscordIds && <div className="text-xs text-muted">{signup.discord_id}</div>}
-                    <div className="text-xs text-muted">
-                      {signup.rank ? `${signup.rank} · Score ${signup.rank_score}` : `Score ${signup.rank_score}`}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <select
-                      value={signupTargets[signup.id] ?? ''}
-                      onChange={(event) => setSignupTargets((current) => ({ ...current, [signup.id]: event.target.value }))}
-                      className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                    >
-                      <option value="">Team wählen...</option>
-                      {teams
-                        .filter((team) => team.members.length < capacity)
-                        .map((team) => (
-                          <option key={team.id} value={team.id}>
-                            {team.name} ({starterCount(team.members)}/{teamSize})
-                          </option>
-                        ))}
-                    </select>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={isBusy || !signupTargets[signup.id]}
-                      onClick={() => handleAssignSignup(signup.id)}
-                    >
-                      <UserPlus size={14} />
-                      Zuweisen
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => handleDeleteSignup(signup.id, playerName(signup.discord_name))}
-                    >
-                      <Trash2 size={14} />
-                      Entfernen
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-
       <div className="grid grid-cols-1 gap-4">
-        {teams.map((team) => (
+        {teams.filter((team) => String(team.id) === selectedTeamId).map((team) => (
           <Card key={team.id} className="p-5 space-y-4">
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  value={renameValues[team.id] ?? team.name}
-                  onChange={(event) =>
-                    setRenameValues((current) => ({ ...current, [team.id]: event.target.value }))
-                  }
-                  className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={isBusy || !(renameValues[team.id] ?? '').trim()}
-                  onClick={() => handleRenameTeam(team.id)}
-                >
-                  Speichern
-                </Button>
+                <span className="flex-1 font-medium">{team.name}</span>
                 <Button
                   variant="danger"
                   size="sm"
@@ -444,37 +240,19 @@ export default function ParticipantManager({
                 </div>
               )}
 
-              {team.members.length > 0 && (
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <div className="flex items-center gap-2 text-sm text-muted">
-                    <Crown size={14} />
-                    <span>Captain wechseln</span>
-                  </div>
-                  <select
-                    value={team.captain_discord_id}
-                    onChange={(event) => handleChangeCaptain(team.id, event.target.value)}
-                    className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  >
-                    {team.members.filter((member) => !member.is_bench).map((member) => (
-                      <option key={member.discord_id} value={member.discord_id}>
-                        {playerName(member.discord_name)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
 
             {team.members.length === 0 ? (
               <p className="text-sm text-muted">Dieses Team ist aktuell leer.</p>
             ) : (
               <div className="space-y-3">
-                {team.members.map((member) => {
-                  const moveKey = `${team.id}:${member.discord_id}`
-                  const availableTargets = teams.filter(
-                    (candidate) => candidate.id !== team.id && candidate.members.length < capacity
-                  )
-
+                <label htmlFor="additional-member-actions" className="block text-sm text-muted">Spieler für Aufstellungs- und Ersatzaktionen</label>
+                <select id="additional-member-actions" value={selectedMemberId} onChange={(event) => setSelectedMemberId(event.target.value)}
+                  className="w-full rounded-lg border border-border bg-card p-2 text-foreground">
+                  <option value="">Spieler auswählen</option>
+                  {team.members.map((member) => <option key={member.discord_id} value={member.discord_id}>{playerName(member.discord_name)}</option>)}
+                </select>
+                {team.members.filter((member) => member.discord_id === selectedMemberId).map((member) => {
                   return (
                     <div key={member.discord_id} className="rounded-lg border border-border bg-background/60 p-3">
                       <div className="flex flex-col gap-3">
@@ -530,33 +308,6 @@ export default function ParticipantManager({
                           </select>
                         )}
 
-                        {availableTargets.length > 0 && (
-                          <div className="flex flex-col gap-2 sm:flex-row">
-                            <select
-                              value={moveTargets[moveKey] ?? ''}
-                              onChange={(event) =>
-                                setMoveTargets((current) => ({ ...current, [moveKey]: event.target.value }))
-                              }
-                              className="flex-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                            >
-                              <option value="">In anderes Team verschieben...</option>
-                              {availableTargets.map((candidate) => (
-                                <option key={candidate.id} value={candidate.id}>
-                                  {candidate.name} ({starterCount(candidate.members)}/{teamSize})
-                                </option>
-                              ))}
-                            </select>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              disabled={isBusy || !moveTargets[moveKey]}
-                              onClick={() => handleMoveMember(team.id, member)}
-                            >
-                              <ArrowRightLeft size={14} />
-                              Verschieben
-                            </Button>
-                          </div>
-                        )}
                       </div>
                     </div>
                   )

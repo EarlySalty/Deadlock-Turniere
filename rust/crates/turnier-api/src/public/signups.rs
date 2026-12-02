@@ -39,6 +39,8 @@ async fn solo_signup(
     let precheck = helpers::load_tournament_or_404(pool, tournament_id).await?;
     helpers::ensure_registration_open(precheck.status)?;
     let rank = helpers::load_rank_input(&state, &user.discord_id).await;
+    let fallback_tier =
+        helpers::resolve_fallback_rank_tier(&state, tournament_id, user_discord_id).await?;
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
@@ -81,6 +83,15 @@ async fn solo_signup(
         tournament_id,
         user_discord_id,
         user.discord_name.as_deref(),
+    )
+    .await?;
+
+    helpers::check_signup_requirements(
+        &mut tx,
+        tournament_id,
+        user_discord_id,
+        helpers::GuardActor::SelfUser,
+        fallback_tier,
     )
     .await?;
 

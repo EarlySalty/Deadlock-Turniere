@@ -1,4 +1,4 @@
-const RANK_NAMES = [
+export const RANK_NAMES = [
   'Initiate',
   'Seeker',
   'Alchemist',

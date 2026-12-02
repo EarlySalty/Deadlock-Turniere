@@ -18,7 +18,7 @@ use turnier_config::{Config, ConfigArgs, ConfigMode, CONFIG_ANCHOR};
 use turnier_discord::{BrokerClient, DiscordNotifier};
 use turnier_scheduler::{start_scheduler, Scheduler};
 
-const REQUIRED_CENTRAL_DRAFT_MIGRATIONS: [i64; 1] = [2_026_071_610];
+const REQUIRED_CENTRAL_DRAFT_MIGRATIONS: [i64; 2] = [2_026_071_610, 20_261_202_160_000];
 
 fn missing_required_draft_migrations(applied: &[i64]) -> Vec<i64> {
     REQUIRED_CENTRAL_DRAFT_MIGRATIONS
@@ -206,8 +206,19 @@ mod tests {
 
     #[test]
     fn fehlende_zentrale_draft_migration_wird_gemeldet() {
-        assert_eq!(missing_required_draft_migrations(&[]), vec![2_026_071_610]);
-        assert!(missing_required_draft_migrations(&[2_026_071_610]).is_empty());
+        assert_eq!(
+            missing_required_draft_migrations(&[]),
+            vec![2_026_071_610, 20_261_202_160_000]
+        );
+        assert_eq!(
+            missing_required_draft_migrations(&[2_026_071_610]),
+            vec![20_261_202_160_000]
+        );
+        assert_eq!(
+            missing_required_draft_migrations(&[20_261_202_160_000]),
+            vec![2_026_071_610]
+        );
+        assert!(missing_required_draft_migrations(&[2_026_071_610, 20_261_202_160_000]).is_empty());
     }
 
     #[tokio::test]
