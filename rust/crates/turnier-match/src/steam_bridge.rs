@@ -10,6 +10,30 @@ const PRIMARY_STEAM_ACCOUNT: i16 = 1;
 /// Task-Typ für Spieler-Einladungen (`GC_LOBBY_INVITE_PLAYER`).
 pub const GC_LOBBY_INVITE_PLAYER: &str = "GC_LOBBY_INVITE_PLAYER";
 
+const ALLOWED_TASK_TYPES: &[&str] = &[
+    "GC_CREATE_CUSTOM_LOBBY",
+    GC_LOBBY_INVITE_PLAYER,
+    "GC_LOBBY_SET_SPECTATOR",
+    "GC_LOBBY_READY",
+    "GC_LOBBY_START_MATCH",
+    "GC_LOBBY_LEAVE",
+    "GC_LOBBY_SET_CONVAR",
+    "GC_LOBBY_APPLY_CONVARS",
+    "GC_GET_MATCH_RESULT",
+    #[cfg(test)]
+    "GC_TEST",
+];
+
+fn validate_task_type(task_type: &str) -> Result<(), BridgeError> {
+    if ALLOWED_TASK_TYPES.contains(&task_type) {
+        Ok(())
+    } else {
+        Err(BridgeError::InvalidArg(format!(
+            "Nicht erlaubter Steam-Task-Typ: {task_type}"
+        )))
+    }
+}
+
 /// Fehler beim Zugriff auf die Steam-Bridge-DB.
 #[derive(Debug, Error)]
 pub enum BridgeError {
@@ -62,6 +86,8 @@ impl SteamBridge {
     }
 
     pub async fn create_task(&self, task_type: &str, payload: &Value) -> Result<i64, BridgeError> {
+        validate_task_type(task_type)?;
+
         let task_id = sqlx::query_scalar(
             "INSERT INTO steam.steam_tasks(type, payload, status, bot_account_id)
              VALUES ($1, $2, 'PENDING', $3) RETURNING id",
@@ -83,10 +109,11 @@ impl SteamBridge {
     pub async fn get_task(&self, task_id: i64) -> Result<Option<TaskRecord>, BridgeError> {
         Ok(sqlx::query_as(
             "SELECT status, result, error FROM steam.steam_tasks
-             WHERE id = $1 AND bot_account_id = $2",
+             WHERE id = $1 AND bot_account_id = $2 AND type = ANY($3)",
         )
         .bind(task_id)
         .bind(PRIMARY_STEAM_ACCOUNT)
+        .bind(ALLOWED_TASK_TYPES)
         .fetch_optional(&self.pool)
         .await?)
     }
@@ -98,20 +125,40 @@ impl SteamBridge {
         task_id: i64,
         timeout_s: f64,
     ) -> Result<TaskOutcome, BridgeError> {
-        let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.0));
+        let invalid_timeout =
+            || BridgeError::InvalidArg("Ungültiges Steam-Task-Zeitlimit".to_owned());
+        if !timeout_s.is_finite() {
+            return Err(invalid_timeout());
+        }
+        let duration =
+            Duration::try_from_secs_f64(timeout_s.max(0.0)).map_err(|_| invalid_timeout())?;
+        let deadline = Instant::now()
+            .checked_add(duration)
+            .ok_or_else(invalid_timeout)?;
         let poll_interval = Duration::from_millis(self.settings.poll_milliseconds);
         loop {
             if Instant::now() >= deadline {
                 let cancelled = sqlx::query(
                     "UPDATE steam.steam_tasks SET status = 'FAILED', error = 'Task timed out before claim',
                      updated_at = now(), finished_at = now()
-                     WHERE id = $1 AND bot_account_id = $2 AND status = 'PENDING'",
+                     WHERE id = $1 AND bot_account_id = $2 AND status = 'PENDING'
+                     AND type = ANY($3)",
                 )
                 .bind(task_id)
                 .bind(PRIMARY_STEAM_ACCOUNT)
+                .bind(ALLOWED_TASK_TYPES)
                 .execute(&self.pool)
                 .await?
                 .rows_affected() == 1;
+                if !cancelled {
+                    let task = self
+                        .get_task(task_id)
+                        .await?
+                        .ok_or(BridgeError::TaskNotFound(task_id))?;
+                    if let Some(outcome) = task.terminal_outcome(task_id) {
+                        return Ok(outcome);
+                    }
+                }
                 tracing::warn!(
                     task_id,
                     timeout_s,
@@ -125,23 +172,13 @@ impl SteamBridge {
                 .get_task(task_id)
                 .await?
                 .ok_or(BridgeError::TaskNotFound(task_id))?;
-            let status = task.status.to_uppercase();
-            if status == "DONE" {
-                return Ok(TaskOutcome::Done(
-                    task.result
-                        .unwrap_or_else(|| serde_json::json!({ "success": true })),
-                ));
+            if let Some(outcome) = task.terminal_outcome(task_id) {
+                return Ok(outcome);
             }
-            if status == "FAILED" {
-                return Ok(TaskOutcome::Failed {
-                    task_id,
-                    error: task
-                        .error
-                        .filter(|e| !e.is_empty())
-                        .unwrap_or_else(|| "Steam-Task fehlgeschlagen".to_string()),
-                });
-            }
-            tokio::time::sleep(poll_interval).await;
+            tokio::time::sleep(
+                poll_interval.min(deadline.saturating_duration_since(Instant::now())),
+            )
+            .await;
         }
     }
 
@@ -149,6 +186,7 @@ impl SteamBridge {
         &self,
         filter: &ActiveTaskFilter<'_>,
     ) -> Result<bool, BridgeError> {
+        validate_task_type(filter.task_type)?;
         let mut payload = serde_json::Map::new();
         if let Some(match_id) = filter.match_id {
             payload.insert("match_id".to_string(), Value::from(match_id));
@@ -279,6 +317,27 @@ pub struct TaskRecord {
     pub error: Option<String>,
 }
 
+impl TaskRecord {
+    fn terminal_outcome(self, task_id: i64) -> Option<TaskOutcome> {
+        if self.status.eq_ignore_ascii_case("DONE") {
+            Some(TaskOutcome::Done(
+                self.result
+                    .unwrap_or_else(|| serde_json::json!({ "success": true })),
+            ))
+        } else if self.status.eq_ignore_ascii_case("FAILED") {
+            Some(TaskOutcome::Failed {
+                task_id,
+                error: self
+                    .error
+                    .filter(|error| !error.is_empty())
+                    .unwrap_or_else(|| "Steam-Task fehlgeschlagen".to_string()),
+            })
+        } else {
+            None
+        }
+    }
+}
+
 /// Filter für [`SteamBridge::has_active_task`].
 #[derive(Debug, Clone)]
 pub struct ActiveTaskFilter<'a> {
@@ -388,6 +447,94 @@ impl InviteSkipped {
     }
 }
 
+#[cfg(test)]
+mod task_type_contract {
+    use super::*;
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    const ALLOWED_TYPES: &[&str] = &[
+        "GC_CREATE_CUSTOM_LOBBY",
+        "GC_LOBBY_INVITE_PLAYER",
+        "GC_LOBBY_SET_SPECTATOR",
+        "GC_LOBBY_READY",
+        "GC_LOBBY_START_MATCH",
+        "GC_LOBBY_LEAVE",
+        "GC_LOBBY_SET_CONVAR",
+        "GC_LOBBY_APPLY_CONVARS",
+        "GC_GET_MATCH_RESULT",
+        "GC_TEST",
+    ];
+
+    async fn closed_bridge() -> SteamBridge {
+        let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy_with(
+            sqlx::postgres::PgConnectOptions::new()
+                .host("127.0.0.1")
+                .port(1),
+        );
+        pool.close().await;
+        SteamBridge::from_pool(pool)
+    }
+
+    #[tokio::test]
+    async fn rejects_disallowed_types_before_database_access() {
+        let bridge = closed_bridge().await;
+        let payload = serde_json::json!({});
+        for task_type in [
+            "AUTH_SEND_FRIEND_REQUEST",
+            "AUTH_REMOVE_FRIEND",
+            "AUTH_SEND_PLAYTEST_INVITE",
+            "GC_UNKNOWN",
+            "gc_lobby_ready",
+            "GC_LOBBY_READY ",
+            "",
+        ] {
+            let mut future = std::pin::pin!(bridge.create_task(task_type, &payload));
+            let result = future
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(
+                matches!(result, Poll::Ready(Err(BridgeError::InvalidArg(_)))),
+                "{task_type}: {result:?}"
+            );
+            let filter = ActiveTaskFilter::new(task_type);
+            let mut future = std::pin::pin!(bridge.has_active_task(&filter));
+            let result = future
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()));
+            assert!(
+                matches!(result, Poll::Ready(Err(BridgeError::InvalidArg(_)))),
+                "{task_type}: {result:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_timeouts_are_rejected_without_database_access() {
+        let bridge = closed_bridge().await;
+        for timeout in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            assert!(matches!(
+                bridge.poll_task_result(1, timeout).await,
+                Err(BridgeError::InvalidArg(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn allowed_types_reach_database_operation() {
+        let bridge = closed_bridge().await;
+        let payload = serde_json::json!({});
+        assert_eq!(ALLOWED_TASK_TYPES, ALLOWED_TYPES);
+        for task_type in ALLOWED_TYPES {
+            let result = bridge.create_task(task_type, &payload).await;
+            assert!(
+                matches!(result, Err(BridgeError::Db(sqlx::Error::PoolClosed))),
+                "{task_type}: {result:?}"
+            );
+        }
+    }
+}
+
 #[cfg(all(test, feature = "testing"))]
 mod tests {
     use super::*;
@@ -442,6 +589,128 @@ mod tests {
         match bridge.poll_task_result(id, 5.0).await.unwrap() {
             TaskOutcome::Done(value) => assert_eq!(value["party_id"], "P1"),
             other => panic!("expected Done, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn all_allowed_types_are_inserted_and_readable() {
+        let db = test_pool().await.expect("central test pool");
+        let bridge = SteamBridge::from_pool(db.pool().clone());
+        let payload = serde_json::json!({"contract": true});
+        for task_type in ALLOWED_TASK_TYPES {
+            let id = bridge
+                .create_task(task_type, &payload)
+                .await
+                .expect("enqueue");
+            let row: (String, Value, String, i16) = sqlx::query_as(
+                "SELECT type, payload, status, bot_account_id FROM steam.steam_tasks WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(db.pool())
+            .await
+            .expect("queued row");
+            assert_eq!(
+                row,
+                (
+                    task_type.to_string(),
+                    payload.clone(),
+                    "PENDING".to_owned(),
+                    PRIMARY_STEAM_ACCOUNT
+                )
+            );
+            assert!(bridge.get_task(id).await.expect("lookup").is_some());
+            assert!(bridge
+                .has_active_task(&ActiveTaskFilter::new(task_type))
+                .await
+                .expect("active lookup"));
+        }
+    }
+
+    #[tokio::test]
+    async fn foreign_social_tasks_cannot_be_read_or_cancelled() {
+        let db = test_pool().await.expect("central test pool");
+        let bridge = SteamBridge::from_pool(db.pool().clone());
+        let payload = serde_json::json!({});
+        for task_type in [
+            "AUTH_SEND_FRIEND_REQUEST",
+            "AUTH_REMOVE_FRIEND",
+            "AUTH_SEND_PLAYTEST_INVITE",
+        ] {
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO steam.steam_tasks(type, payload, status, bot_account_id)
+                 VALUES ($1, $2, 'PENDING', $3) RETURNING id",
+            )
+            .bind(task_type)
+            .bind(&payload)
+            .bind(PRIMARY_STEAM_ACCOUNT)
+            .fetch_one(db.pool())
+            .await
+            .expect("seed foreign task");
+            assert!(matches!(
+                bridge.create_task(task_type, &payload).await,
+                Err(BridgeError::InvalidArg(_))
+            ));
+            assert!(bridge.get_task(id).await.expect("lookup").is_none());
+            assert!(matches!(
+                bridge.poll_task_result(id, 1.0).await,
+                Err(BridgeError::TaskNotFound(missing)) if missing == id
+            ));
+            assert!(matches!(
+                bridge.poll_task_result(id, 0.0).await,
+                Err(BridgeError::TaskNotFound(missing)) if missing == id
+            ));
+            let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+                "SELECT id, status, error FROM steam.steam_tasks
+                 WHERE type = $1 AND bot_account_id = $2",
+            )
+            .bind(task_type)
+            .bind(PRIMARY_STEAM_ACCOUNT)
+            .fetch_all(db.pool())
+            .await
+            .expect("read unchanged foreign task");
+            assert_eq!(rows, vec![(id, "PENDING".to_owned(), None)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn completed_tasks_keep_their_outcome_at_the_deadline() {
+        let db = test_pool().await.expect("central test pool");
+        let bridge = SteamBridge::from_pool(db.pool().clone());
+        let payload = serde_json::json!({});
+        for status in ["DONE", "FAILED"] {
+            let id = bridge
+                .create_task("GC_TEST", &payload)
+                .await
+                .expect("enqueue");
+            sqlx::query(
+                "UPDATE steam.steam_tasks SET status = $2, result = $3, error = $4 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(status)
+            .bind(serde_json::json!({"success": true}))
+            .bind("worker failure")
+            .execute(db.pool())
+            .await
+            .expect("complete task");
+            match bridge.poll_task_result(id, 0.0).await.expect("poll result") {
+                TaskOutcome::Done(value) if status == "DONE" => {
+                    assert_eq!(value, serde_json::json!({"success": true}));
+                }
+                TaskOutcome::Failed { task_id, error } if status == "FAILED" => {
+                    assert_eq!(task_id, id);
+                    assert_eq!(error, "worker failure");
+                }
+                other => panic!("unexpected outcome for {status}: {other:?}"),
+            }
+            assert_eq!(
+                bridge
+                    .get_task(id)
+                    .await
+                    .expect("lookup")
+                    .expect("task")
+                    .status,
+                status
+            );
         }
     }
 
