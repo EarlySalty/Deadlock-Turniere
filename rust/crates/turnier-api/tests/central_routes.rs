@@ -2725,6 +2725,13 @@ impl turnier_steam::RankResolver for DiscordDownResolver {
         Err(turnier_steam::SteamError::DiscordHttp("down".into()))
     }
 
+    async fn fresh_rank_profile(
+        &self,
+        _discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<turnier_core::RankProfile>> {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
     async fn rank_profiles(
         &self,
         _discord_ids: &[String],
@@ -3109,13 +3116,7 @@ async fn signup_guards_cover_rank_link_guest_and_admin_override() {
         .await
         .expect("expire cached rank");
     let (status, response) = send_json(&ctx.app, Some(&player), Method::POST, &signup, None).await;
-    assert_eq!(status, StatusCode::CREATED, "{response}");
-    assert_eq!(
-        send_json(&ctx.app, Some(&player), Method::DELETE, &signup, None)
-            .await
-            .0,
-        StatusCode::OK
-    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
 
     let (status, link_only) = send_json(
         &ctx.app,
@@ -3446,6 +3447,43 @@ async fn signup_guards_refresh_expired_rank_on_all_entry_paths() {
             .expect("refreshed rank");
         assert_eq!((tier, fresh), (Some(6), true), "{path}");
     }
+}
+
+#[tokio::test]
+async fn signup_guards_reject_expired_rank_cache_when_discord_returns_no_rank() {
+    let ctx = setup().await;
+    let player = session(&ctx.pool, PLAYER_ID, "Player", &[]).await;
+    seed_consent(&ctx.pool, PLAYER_ID).await;
+    let tournament = seed_tournament(&ctx.pool, "Fresh rank only", "registration", 4).await;
+    sqlx::query("UPDATE turnier.tournaments SET min_rank=6, require_steam_link=false WHERE id=$1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("set min_rank");
+    let mut state = build_test_state(&ctx.pool).await;
+    let ttl = state.config.steam.rank_cache_seconds;
+    sqlx::query("INSERT INTO turnier.rank_cache (discord_id, source, rank, rank_tier, rank_score, cached_at) VALUES ($1, 'discord_role', 'Archon', 7, 45, now() - ($2::bigint * interval '1 second')) ON CONFLICT (discord_id) DO UPDATE SET rank='Archon', rank_tier=7, rank_score=45, cached_at=EXCLUDED.cached_at")
+        .bind(id(PLAYER_ID))
+        .bind(ttl as i64 + 1)
+        .execute(&ctx.pool)
+        .await
+        .expect("seed expired rank");
+    state.rank_resolver = Arc::new(
+        turnier_steam::SteamRankResolver::new(
+            turnier_steam::RankCache::with_ttl(ctx.pool.clone(), ttl),
+            None,
+            None,
+        )
+        .with_main_rank_roles(state.config.steam.main_rank_role_ids.clone()),
+    );
+    let app = build_router(state);
+    let uri = format!("/api/tournaments/{tournament}/signup");
+    let (status, response) = send_json(&app, Some(&player), Method::POST, &uri, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    assert_eq!(
+        response["detail"],
+        "Dein Deadlock-Rang konnte nicht ermittelt werden. Für dieses Turnier ist mindestens der Rang Emissary erforderlich."
+    );
 }
 
 #[tokio::test]

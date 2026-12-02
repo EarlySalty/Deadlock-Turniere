@@ -1,3 +1,5 @@
+#![cfg(feature = "testing")]
+
 //! Integrationstest gegen eine Wegwerf-PG-DB: die `discord_tasks`-Queries und der
 //! Notify-Flag-SELECT müssen exakt zum Migrationsschema passen. KEINE externen
 //! Dienste (kein Broker, kein Discord), nur Persistenz.

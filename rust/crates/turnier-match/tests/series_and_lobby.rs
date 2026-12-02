@@ -1,3 +1,5 @@
+#![cfg(feature = "testing")]
+
 //! Integrationstests für die Serien-Logik (`match_games`) und die Lobby-/
 //! Result-Status-Guards.
 

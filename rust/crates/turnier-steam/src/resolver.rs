@@ -22,6 +22,8 @@ const REFRESH_QUEUE_LIMIT: usize = 256;
 pub trait RankResolver: Send + Sync {
     async fn rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>>;
 
+    async fn fresh_rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>>;
+
     async fn rank_profiles(
         &self,
         discord_ids: &[String],
@@ -151,9 +153,14 @@ impl SteamRankResolver {
         &self,
         discord_ids: &[String],
         with_discord: bool,
+        allow_stale: bool,
     ) -> SteamResult<HashMap<String, RankProfile>> {
         let ids = Self::lookup_ids(discord_ids);
-        let mut cached = self.lookup.shared.cache.lookup_many(&ids).await?;
+        let mut cached = if allow_stale {
+            self.lookup.shared.cache.lookup_many(&ids).await?
+        } else {
+            self.lookup.shared.cache.lookup_many_l2(&ids).await?
+        };
         let mut out = HashMap::new();
         let mut refresh = Vec::new();
         for discord_id in ids {
@@ -165,8 +172,8 @@ impl SteamRankResolver {
                     out.insert(discord_id, profile);
                     continue;
                 }
-                Some(entry) => Some(entry.profile).filter(has_rank),
-                None => None,
+                Some(entry) if allow_stale => Some(entry.profile).filter(has_rank),
+                _ => None,
             };
             let fallback = match self
                 .lookup
@@ -309,7 +316,14 @@ fn has_rank(profile: &RankProfile) -> bool {
 impl RankResolver for SteamRankResolver {
     async fn rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>> {
         let mut profiles = self
-            .resolve_many(std::slice::from_ref(&discord_id.to_string()), true)
+            .resolve_many(std::slice::from_ref(&discord_id.to_string()), true, true)
+            .await?;
+        Ok(profiles.remove(discord_id))
+    }
+
+    async fn fresh_rank_profile(&self, discord_id: &str) -> SteamResult<Option<RankProfile>> {
+        let mut profiles = self
+            .resolve_many(std::slice::from_ref(&discord_id.to_string()), true, false)
             .await?;
         Ok(profiles.remove(discord_id))
     }
@@ -318,13 +332,13 @@ impl RankResolver for SteamRankResolver {
         &self,
         discord_ids: &[String],
     ) -> SteamResult<HashMap<String, RankProfile>> {
-        self.resolve_many(discord_ids, true).await
+        self.resolve_many(discord_ids, true, true).await
     }
 
     async fn cached_rank_profiles(
         &self,
         discord_ids: &[String],
     ) -> SteamResult<HashMap<String, RankProfile>> {
-        self.resolve_many(discord_ids, false).await
+        self.resolve_many(discord_ids, false, true).await
     }
 }
