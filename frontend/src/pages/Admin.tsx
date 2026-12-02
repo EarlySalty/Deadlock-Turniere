@@ -49,7 +49,7 @@ import { effectiveBracketFormat } from '@/lib/bracketFormat'
 import { bracketHasResults, isPugTournament } from '@/lib/adminWorkflow'
 import SoloBalancePanel from '@/components/admin/SoloBalancePanel'
 import CaptainPickBoard from '@/components/tournament/CaptainPickBoard'
-import { effectiveFormation } from '@/lib/pugSettings'
+import { effectiveFormation, isSingleMatch } from '@/lib/pugSettings'
 import { useAuth } from '@/hooks/useAuth'
 import {
   Archive,
@@ -165,6 +165,7 @@ export default function Admin() {
   const hasGroups = Boolean(liveDetail?.groups.some((g) => g.matches.length > 0))
   const hasBracket = Boolean(liveDetail?.bracket_matches.length)
   const liveLeague = isLeague(liveDetail?.tournament_mode)
+  const liveSingleMatch = liveDetail ? isSingleMatch(liveDetail) : false
 
   const phaseKey = useRef<string | null>(null)
   const liveManagerNotice = noticeText(managerNotice, liveDetail)
@@ -537,30 +538,34 @@ export default function Admin() {
                     {activePhase === 'bracket' && hasBracket && (
                       <section className="space-y-4">
                         <header>
-                          <h2 className="text-lg font-semibold text-foreground">Matches</h2>
-                          <p className="mt-1 text-sm text-muted">
-                            {effectiveBracketFormat(liveDetail) === 'double_elimination'
-                              ? 'Bracket-Übersicht und Match-Steuerung. Winner-Bracket läuft auf Stream, Loser-Bracket parallel.'
-                              : 'Bracket-Übersicht und Match-Steuerung im K.-o.-System.'}
-                          </p>
+                          <h2 className="text-lg font-semibold text-foreground">{liveSingleMatch ? 'Match' : 'Matches'}</h2>
+                          {!liveSingleMatch && (
+                            <p className="mt-1 text-sm text-muted">
+                              {effectiveBracketFormat(liveDetail) === 'double_elimination'
+                                ? 'Bracket-Übersicht und Match-Steuerung. Winner-Bracket läuft auf Stream, Loser-Bracket parallel.'
+                                : 'Bracket-Übersicht und Match-Steuerung im K.-o.-System.'}
+                            </p>
+                          )}
                         </header>
                         <AutoLobbyButton
                           tournamentId={liveDetail.id}
                           enabled={liveDetail.auto_lobby_enabled}
                         />
-                        {liveDetail.mini_groups.length > 0 && (
+                        {!liveSingleMatch && liveDetail.mini_groups.length > 0 && (
                           <MiniGroupPanel
                             miniGroups={liveDetail.mini_groups}
                             matches={liveDetail.bracket_matches}
                             teams={liveDetail.teams}
                           />
                         )}
-                        <BracketView
-                          matches={liveDetail.bracket_matches}
-                          teams={liveDetail.teams}
-                          format={effectiveBracketFormat(liveDetail)}
-                          miniGroups={liveDetail.mini_groups}
-                        />
+                        {!liveSingleMatch && (
+                          <BracketView
+                            matches={liveDetail.bracket_matches}
+                            teams={liveDetail.teams}
+                            format={effectiveBracketFormat(liveDetail)}
+                            miniGroups={liveDetail.mini_groups}
+                          />
+                        )}
                         <MatchAdminPanel
                           tournamentId={liveDetail.id}
                           matches={liveDetail.bracket_matches}

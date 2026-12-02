@@ -3,6 +3,8 @@ import type { TournamentDetail } from '@/types/tournament'
 import Card from '@/components/ui/Card'
 import GroupStandings from '@/components/groups/GroupStandings'
 import BracketView from '@/components/bracket/BracketView'
+import SingleMatchCard from '@/components/tournament/SingleMatchCard'
+import { isSingleMatch } from '@/lib/pugSettings'
 import MiniGroupPanel from '@/components/bracket/MiniGroupPanel'
 import GroupMatchList from '@/components/groups/GroupMatchList'
 import { LEAGUE_LABEL, isLeague } from '@/lib/league'
@@ -31,11 +33,12 @@ const TABS: { key: ArchiveTab; label: string; icon: typeof Trophy }[] = [
 export default function ArchivedTournamentView({ tournament, onUseAsTemplate }: ArchivedTournamentViewProps) {
   const [active, setActive] = useState<ArchiveTab>('overview')
 
+  const singleMatch = isSingleMatch(tournament)
   const visibleTabs = TABS.filter((tab) => {
     if (tab.key === 'bracket') return tournament.bracket_matches.length > 0
     if (tab.key === 'groups') return tournament.groups.some((g) => g.matches.length > 0)
     return true
-  })
+  }).map((tab) => singleMatch && tab.key === 'bracket' ? { ...tab, label: 'Match' } : tab)
 
   const league = isLeague(tournament.tournament_mode)
   const teamCount = tournament.teams.length
@@ -123,7 +126,7 @@ export default function ArchivedTournamentView({ tournament, onUseAsTemplate }: 
             {!league && (
               <div>
                 <dt className="text-xs uppercase text-muted">Format</dt>
-                <dd>{bracketFormatLabel(effectiveBracketFormat(tournament))}</dd>
+                <dd>{singleMatch ? 'Einzelmatch' : bracketFormatLabel(effectiveBracketFormat(tournament))}</dd>
               </div>
             )}
             <div>
@@ -142,7 +145,11 @@ export default function ArchivedTournamentView({ tournament, onUseAsTemplate }: 
         </Card>
       )}
 
-      {active === 'bracket' && (
+      {active === 'bracket' && singleMatch && (
+        <SingleMatchCard match={tournament.bracket_matches[0]} teams={tournament.teams} seriesFormat={tournament.series_format} />
+      )}
+
+      {active === 'bracket' && !singleMatch && (
         <div className="space-y-4">
           {tournament.mini_groups.length > 0 && (
             <MiniGroupPanel
