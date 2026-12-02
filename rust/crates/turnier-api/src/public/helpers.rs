@@ -1026,7 +1026,7 @@ pub(crate) async fn resolve_fallback_rank_tier(
     }
     Ok(state
         .rank_resolver
-        .rank_profile(&participant_id.to_string())
+        .fresh_rank_profile(&participant_id.to_string())
         .await
         .ok()
         .flatten()
