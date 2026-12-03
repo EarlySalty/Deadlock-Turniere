@@ -142,18 +142,31 @@ async fn refreshed_profiles(
 ) -> WebResult<HashMap<String, RankProfile>> {
     let ids: Vec<i64> = sqlx::query_scalar("SELECT discord_id FROM turnier.tournament_signups WHERE tournament_id = $1 ORDER BY signed_up_at, id")
         .bind(tournament_id).fetch_all(&state.pool).await?;
-    state
-        .rank_resolver
-        .rank_profiles(
-            &ids.into_iter()
-                .map(db::discord_id_to_string)
-                .collect::<Vec<_>>(),
-        )
-        .await
-        .map_err(|_| {
-            tracing::warn!(tournament_id, "Solo balance rank refresh failed");
-            WebError::internal("Ränge konnten nicht geladen werden. Bitte erneut versuchen.")
-        })
+    let ids: Vec<String> = ids.into_iter().map(db::discord_id_to_string).collect();
+    profiles_with_cache_fallback(state, tournament_id, &ids).await
+}
+
+pub(crate) async fn profiles_with_cache_fallback(
+    state: &AppState,
+    tournament_id: i64,
+    ids: &[String],
+) -> WebResult<HashMap<String, RankProfile>> {
+    match state.rank_resolver.rank_profiles(ids).await {
+        Ok(profiles) => Ok(profiles),
+        Err(error) => {
+            tracing::warn!(tournament_id, error = %error, "Live rank refresh failed, using cached ranks");
+            state
+                .rank_resolver
+                .cached_rank_profiles(ids)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(tournament_id, error = %error, "Cached rank lookup failed");
+                    WebError::internal(
+                        "Ränge konnten nicht geladen werden. Bitte erneut versuchen.",
+                    )
+                })
+        }
+    }
 }
 
 async fn preview(

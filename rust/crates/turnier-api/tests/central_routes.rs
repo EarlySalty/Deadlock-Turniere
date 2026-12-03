@@ -3719,11 +3719,74 @@ async fn bracket_settings_accept_an_unchanged_explicit_mode() {
     assert_eq!(edited["tournament_mode"], json!("bracket_only"));
 }
 
+async fn team_count(pool: &Pool, tournament_id: i64) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM turnier.teams WHERE tournament_id = $1")
+        .bind(tournament_id)
+        .fetch_one(pool)
+        .await
+        .expect("team count")
+}
+
+#[tokio::test]
+async fn opening_checkin_leaves_one_player_solos_unassigned_for_ranked_formations() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    for (formation, expected_teams) in [("captain_pick", 0), ("orga", 13)] {
+        let tournament = seed_tournament(&ctx.pool, formation, "registration", 1).await;
+        sqlx::query(
+            "UPDATE turnier.tournaments SET invite_mode = 'solo_only', team_formation = $2, match_format = 'single_match' WHERE id = $1",
+        )
+        .bind(tournament)
+        .bind(formation)
+        .execute(&ctx.pool)
+        .await
+        .expect("pug settings");
+        sqlx::query("DELETE FROM turnier.tournament_signups WHERE discord_id BETWEEN 910000000000020000 AND 910000000000020012")
+            .execute(&ctx.pool)
+            .await
+            .expect("reset signups");
+        seed_balance_signups(&ctx.pool, tournament).await;
+        let (opened, body) = send_json(
+            &ctx.app,
+            Some(&admin),
+            Method::POST,
+            &format!("/api/admin/tournaments/{tournament}/open-checkin"),
+            None,
+        )
+        .await;
+        assert_eq!(opened, StatusCode::OK, "{formation}: {body}");
+        assert_eq!(
+            team_count(&ctx.pool, tournament).await,
+            expected_teams,
+            "{formation}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn auto_single_match_waitlists_overflow_in_one_player_teams() {
     let ctx = setup().await;
     let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
-    let tournament = seed_pug(&ctx.pool, "PUG Duell", 1, "auto").await;
+    let tournament = seed_tournament(&ctx.pool, "PUG Duell", "registration", 1).await;
+    sqlx::query(
+        "UPDATE turnier.tournaments SET invite_mode = 'solo_only', team_formation = 'auto', match_format = 'single_match' WHERE id = $1",
+    )
+    .bind(tournament)
+    .execute(&ctx.pool)
+    .await
+    .expect("pug settings");
+    seed_balance_signups(&ctx.pool, tournament).await;
+    let (opened, body) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/open-checkin"),
+        None,
+    )
+    .await;
+    assert_eq!(opened, StatusCode::OK, "{body}");
+    assert_eq!(team_count(&ctx.pool, tournament).await, 0);
+    checkin_all(&ctx.pool, tournament).await;
     let (status, finalized) = confirm_finalize(&ctx, &admin, tournament).await;
     assert_eq!(status, StatusCode::OK, "{finalized}");
     let waitlist = finalized["waitlist"].as_array().expect("waitlist");
@@ -3739,6 +3802,65 @@ async fn auto_single_match_waitlists_overflow_in_one_player_teams() {
     .expect("recorded balance run and waitlist");
     assert_eq!((team_size, count), (1, 11));
     assert_eq!(bracket_match_count(&ctx.pool, tournament).await, 1);
+}
+
+struct LiveRankDownResolver;
+
+#[async_trait::async_trait]
+impl turnier_steam::RankResolver for LiveRankDownResolver {
+    async fn rank_profile(
+        &self,
+        _discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<turnier_core::RankProfile>> {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn fresh_rank_profile(
+        &self,
+        _discord_id: &str,
+    ) -> turnier_steam::SteamResult<Option<turnier_core::RankProfile>> {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn rank_profiles(
+        &self,
+        _discord_ids: &[String],
+    ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
+    {
+        Err(turnier_steam::SteamError::DiscordHttp("down".into()))
+    }
+
+    async fn cached_rank_profiles(
+        &self,
+        _discord_ids: &[String],
+    ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
+    {
+        Ok(std::collections::HashMap::new())
+    }
+}
+
+#[tokio::test]
+async fn auto_finalize_uses_cached_ranks_when_live_rank_refresh_fails() {
+    let ctx = setup().await;
+    let mut state = build_test_state(&ctx.pool).await;
+    state.rank_resolver = Arc::new(LiveRankDownResolver);
+    let app = build_router(state);
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_pug(&ctx.pool, "PUG bei Rang-Ausfall", 6, "auto").await;
+    let path = format!("/api/admin/tournaments/{tournament}/finalize-checkin");
+    let (status, preview) =
+        send_json(&app, Some(&admin), Method::POST, &path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let (status, body) = send_json(
+        &app,
+        Some(&admin),
+        Method::POST,
+        &format!("{path}?confirm=true"),
+        Some(json!({"snapshot_token": preview["snapshot_token"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["final_team_count"], json!(2));
 }
 
 #[tokio::test]

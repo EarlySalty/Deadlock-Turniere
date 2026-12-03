@@ -240,10 +240,12 @@ pub async fn prepare_checkin_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     tournament_id: i64,
     invite_mode: Option<InviteMode>,
+    team_formation: TeamFormation,
     team_size: i64,
 ) -> TournamentResult<()> {
     let solo_only = invite_mode == Some(InviteMode::SoloOnly);
-    if solo_only && team_size == 1 {
+    let own_teams = pre_assigns_one_player_teams(invite_mode, team_formation, team_size);
+    if own_teams {
         assign_solo_signups_in_tx(
             tx,
             tournament_id,
@@ -253,7 +255,7 @@ pub async fn prepare_checkin_in_tx(
         )
         .await?;
     }
-    let (sql, message) = if solo_only && team_size > 1 {
+    let (sql, message) = if solo_only && !own_teams {
         (
             r#"SELECT COUNT(*) FROM turnier."tournament_signups" WHERE tournament_id = $1"#,
             "Check-in kann erst geöffnet werden, wenn mindestens eine Anmeldung existiert",
@@ -279,7 +281,7 @@ pub async fn prepare_checkin_in_tx(
     if !ready {
         return Err(TournamentError::Validation(message.into()));
     }
-    if solo_only && team_size == 1 {
+    if own_teams {
         let unassigned: i64 = sqlx::query_scalar(&format!(
             "SELECT COUNT(*) FROM turnier.tournament_signups WHERE {UNBOUND_SOLO_SIGNUPS}"
         ))
@@ -293,6 +295,14 @@ pub async fn prepare_checkin_in_tx(
         }
     }
     Ok(())
+}
+
+pub fn pre_assigns_one_player_teams(
+    invite_mode: Option<InviteMode>,
+    team_formation: TeamFormation,
+    team_size: i64,
+) -> bool {
+    invite_mode == Some(InviteMode::SoloOnly) && team_size == 1 && !uses_rank_scores(team_formation)
 }
 
 const UNBOUND_SOLO_SIGNUPS: &str = "tournament_id = $1 AND team_id IS NULL \

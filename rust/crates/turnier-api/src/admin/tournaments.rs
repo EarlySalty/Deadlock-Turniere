@@ -935,10 +935,11 @@ async fn open_checkin(
                 "Check-in kann nur aus der Anmeldung geöffnet werden",
             ));
         }
-        let solo_only =
-            existing.try_get::<Option<InviteMode>, _>("invite_mode")? == Some(InviteMode::SoloOnly);
-        let team_size: i64 = existing.try_get("team_size")?;
-        if solo_only && team_size == 1 {
+        if turnier_engine::pre_assigns_one_player_teams(
+            existing.try_get("invite_mode")?,
+            existing.try_get("team_formation")?,
+            existing.try_get("team_size")?,
+        ) {
             let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
             let profiles = crate::public::helpers::enrich_for_ids(&state, ids).await?;
             assign_random_teams_with_profiles(

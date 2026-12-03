@@ -35,6 +35,22 @@ pub fn snowflake<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::E
     Ok(id)
 }
 
+pub fn optional_player_id<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
+    let Some(raw) = Option::<RawSnowflake>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let id = match raw {
+        RawSnowflake::Text(text) => text.trim().parse::<i64>().map_err(D::Error::custom)?,
+        RawSnowflake::Number(number) => number,
+    };
+    if id == 0 {
+        return Err(D::Error::custom("Spieler-ID darf nicht 0 sein"));
+    }
+    Ok(Some(id))
+}
+
 pub fn optional_snowflake<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<i64>, D::Error> {

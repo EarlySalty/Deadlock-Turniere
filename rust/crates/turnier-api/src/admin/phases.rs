@@ -144,10 +144,8 @@ pub(crate) async fn checkin_rank_scores(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let profiles = state.rank_resolver.rank_profiles(&ids).await.map_err(|_| {
-        tracing::warn!(tournament_id, "Check-in rank refresh failed");
-        WebError::internal("Ränge konnten nicht geladen werden. Bitte erneut versuchen.")
-    })?;
+    let profiles =
+        super::solo_balance::profiles_with_cache_fallback(state, tournament_id, &ids).await?;
     let mut scores = HashMap::new();
     for (discord_id, profile) in &profiles {
         if let Ok(id) = discord_id.parse::<i64>() {

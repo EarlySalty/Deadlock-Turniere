@@ -393,6 +393,25 @@ async fn discord_actions_share_the_website_signup_path() {
         &fx.app,
         Method::POST,
         &actions,
+        json!({"actor_id": PLAYER, "action": "pick", "player_id": "-9876", "turn_index": 0}),
+    )
+    .await;
+    assert_ne!(body["error"], json!("invalid_request"), "{status} {body}");
+    let (status, body) = bot(
+        &fx.app,
+        Method::POST,
+        &actions,
+        json!({"actor_id": PLAYER, "action": "pick", "player_id": "0", "turn_index": 0}),
+    )
+    .await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::BAD_REQUEST, &json!("invalid_request"))
+    );
+    let (status, body) = bot(
+        &fx.app,
+        Method::POST,
+        &actions,
         json!({"actor_id": PLAYER, "action": "dance"}),
     )
     .await;

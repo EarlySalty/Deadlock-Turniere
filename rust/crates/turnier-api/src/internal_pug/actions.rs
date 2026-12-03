@@ -12,7 +12,7 @@ use crate::state::AppState;
 use super::error::{PugError, PugResult};
 use super::render;
 use super::require_internal;
-use super::wire::{optional_snowflake, parse_body, parse_path_id, snowflake};
+use super::wire::{optional_player_id, parse_body, parse_path_id, snowflake};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,7 +29,7 @@ struct ActionBody {
     actor_id: i64,
     actor_name: Option<String>,
     action: Action,
-    #[serde(default, deserialize_with = "optional_snowflake")]
+    #[serde(default, deserialize_with = "optional_player_id")]
     player_id: Option<i64>,
     turn_index: Option<i64>,
 }

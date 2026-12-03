@@ -57,7 +57,7 @@ pub use persist::{
     build_checkin_snapshot_token, complete_mini_group_round_robin, finalize_checkin,
     generate_bracket, generate_bracket_in_tx, generate_group_matches, generate_group_matches_in_tx,
     generate_groups, generate_groups_in_tx, generate_league_plan_in_tx, league_slot_minutes_in_tx,
-    player_standings, prepare_checkin_in_tx, previous_waitlist_priority, recalculate_player_points,
+    player_standings, pre_assigns_one_player_teams, prepare_checkin_in_tx, previous_waitlist_priority, recalculate_player_points,
     recalculate_player_points_in_tx, reschedule_league_plan_in_tx, unassigned_signup_discord_ids,
     AddedPlayer, CreatedTeam, FinalizeCheckinParams, FinalizeCheckinResult, LeaguePlanSummary,
     NoShuffle, PlayerAggregate, RemovedPlayer, RngShuffler, RosterChange, RosterEntry, SoloOutcome,
