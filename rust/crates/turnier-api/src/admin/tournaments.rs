@@ -600,9 +600,12 @@ async fn update_tournament(
         Patch::Value(v) => push_typed!("rules", json!(v), PatchBind::Text(Some(v.clone()))),
     }
 
+    let mode_auto: bool = existing.try_get("tournament_mode_auto")?;
     let mut mode_changed_to_bracket_only = false;
     match body.force_tournament_mode {
         Patch::Missing => {}
+        Patch::Null if mode_auto => {}
+        Patch::Value(mode) if mode == existing_mode && !mode_auto => {}
         Patch::Null => {
             if !matches!(
                 current_status,

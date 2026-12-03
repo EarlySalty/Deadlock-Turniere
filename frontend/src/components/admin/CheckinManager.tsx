@@ -4,6 +4,7 @@ import CheckinStartPlan from '@/components/admin/CheckinStartPlan'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
 import { useAdminCheckin, useAdminCheckins, useDeleteAdminSignup, useDeleteAdminTeam, useFinalizeCheckin, useRevertCheckin } from '@/hooks/useTournament'
+import { useCaptainPick } from '@/hooks/usePug'
 import { usePendingDraftChanges } from '@/components/admin/teamBuilderDrafts'
 import { latestActionError } from '@/lib/latestError'
 import { keepsRosters } from '@/lib/checkinMode'
@@ -50,6 +51,8 @@ export default function CheckinManager({
   const { data: adminCheckins, error: checkinsError } = useAdminCheckins(tournamentId)
   const deleteSignup = useDeleteAdminSignup()
   const adminCheckin = useAdminCheckin(tournamentId)
+  const { data: draft } = useCaptainPick(tournamentId, formation === 'captain_pick')
+  const rosterLocked = formation === 'captain_pick' && draft?.captain_pick != null
   const finalizeMutation = useFinalizeCheckin(tournamentId)
   const revertMutation = useRevertCheckin(tournamentId)
   const deleteTeam = useDeleteAdminTeam()
@@ -355,10 +358,10 @@ export default function CheckinManager({
                         {checkinsKnown && !checkedIn && (
                           <button
                             type="button"
-                            disabled={isBusy || pendingCheckins.has(row.discord_id)}
+                            disabled={rosterLocked || isBusy || pendingCheckins.has(row.discord_id)}
                             onClick={() => void checkinParticipant(row)}
                             aria-label={`${playerName(row.discord_name)} einchecken`}
-                            title="Einchecken"
+                            title={rosterLocked ? 'Der Check-in ist während der Captain-Wahl gesperrt.' : 'Einchecken'}
                             className="rounded p-1.5 text-muted hover:bg-green-500/10 hover:text-green-400 disabled:opacity-50"
                           >
                             <UserCheck size={15} />
@@ -367,7 +370,7 @@ export default function CheckinManager({
                         {row.signup_id !== null && (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={rosterLocked || isBusy}
                             onClick={() => removeParticipant(row)}
                             aria-label={`${playerName(row.discord_name)} aus dem Turnier entfernen`}
                             title="Aus dem Turnier entfernen"

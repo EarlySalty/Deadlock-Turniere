@@ -290,13 +290,16 @@ async fn submit_pick_route(
         .ok()
         .filter(|id| *id > 0)
         .ok_or_else(|| WebError::bad_request("Ungültige Spieler-ID"))?;
-    let player = sqlx::query_scalar(
-        "SELECT discord_id FROM turnier.captain_pick_pool WHERE tournament_id = $1 AND signup_id = $2",
+    let player = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT p.discord_id FROM turnier.captain_pick_sessions d \
+         LEFT JOIN turnier.captain_pick_pool p ON p.tournament_id = d.tournament_id AND p.signup_id = $2 \
+         WHERE d.tournament_id = $1",
     )
     .bind(tournament_id)
     .bind(signup_id)
     .fetch_optional(&state.pool)
     .await?
+    .ok_or_else(|| pick_error(PickError::NoSession))?
     .ok_or_else(|| pick_error(PickError::PlayerUnavailable))?;
     let outcome = submit_pick(
         &state,

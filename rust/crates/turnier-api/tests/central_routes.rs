@@ -3697,6 +3697,29 @@ async fn pug_settings_preserve_legacy_formation_and_clear_an_inactive_final_over
 }
 
 #[tokio::test]
+async fn bracket_settings_accept_an_unchanged_explicit_mode() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_tournament(&ctx.pool, "Modus im Bracket", "bracket", 6).await;
+    sqlx::query("UPDATE turnier.tournaments SET tournament_mode = 'bracket_only', tournament_mode_auto = false WHERE id = $1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("explicit mode");
+    let (status, edited) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &format!("/api/admin/tournaments/{tournament}"),
+        Some(json!({"description": "Neuer Text", "force_tournament_mode": "bracket_only"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["description"], json!("Neuer Text"));
+    assert_eq!(edited["tournament_mode"], json!("bracket_only"));
+}
+
+#[tokio::test]
 async fn auto_single_match_confirm_creates_one_match() {
     let ctx = setup().await;
     let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
@@ -3745,6 +3768,24 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     let tournament = seed_pug(&ctx.pool, "PUG Captains", 2, "captain_pick").await;
     let view_path = format!("/api/tournaments/{tournament}/captain-pick");
     let pick_path = format!("{view_path}/picks");
+    let late_participant = 910000000000020012_i64;
+    sqlx::query(
+        "DELETE FROM turnier.tournament_checkins WHERE tournament_id = $1 AND discord_id = $2",
+    )
+    .bind(tournament)
+    .bind(late_participant)
+    .execute(&ctx.pool)
+    .await
+    .expect("keep one signup unchecked");
+    let (status, empty) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &pick_path,
+        Some(json!({"player_key": "1", "turn_index": 0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{empty}");
 
     let (status, empty) = send_json(&ctx.app, None, Method::GET, &view_path, None).await;
     assert_eq!(status, StatusCode::OK, "{empty}");
@@ -3825,6 +3866,24 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{locked}");
+    let (status, locked) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/checkins/{late_participant}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{locked}");
+    let late_checkin: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM turnier.tournament_checkins WHERE tournament_id = $1 AND discord_id = $2)",
+    )
+    .bind(tournament)
+    .bind(late_participant)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("read check-in state");
+    assert!(!late_checkin);
     let team_id = on_turn.as_i64().expect("team id");
     let (status, body) = send_json(
         &ctx.app,
