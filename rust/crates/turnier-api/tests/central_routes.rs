@@ -3842,16 +3842,22 @@ impl turnier_steam::RankResolver for LiveRankDownResolver {
     }
 }
 
+fn cached_tier(discord_id: i64) -> (i64, i64) {
+    (2 + discord_id % 10, 1 + discord_id % 6)
+}
+
 fn cached_rank_score(discord_id: i64) -> i64 {
-    500 + discord_id % 100
+    let (tier, subrank) = cached_tier(discord_id);
+    turnier_steam::rank_score(Some(tier), Some(subrank))
 }
 
 fn cached_profile(discord_id: i64) -> turnier_core::RankProfile {
+    let (tier, subrank) = cached_tier(discord_id);
     turnier_core::RankProfile {
         steam_id: None,
         rank: None,
-        rank_tier: None,
-        subrank: None,
+        rank_tier: Some(tier),
+        subrank: Some(subrank),
         rank_score: cached_rank_score(discord_id),
         source: "cache".into(),
     }
