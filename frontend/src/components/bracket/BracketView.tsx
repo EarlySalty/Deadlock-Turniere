@@ -91,7 +91,7 @@ function MiniGroupNode({ group, teams }: { group: BracketMiniGroup; teams: TeamP
         {group.team_ids.map((teamId) => (
           <li key={teamId}>
             <TeamRosterTooltip teamName={teamNameById(teams, teamId)} members={teams.find((team) => team.id === teamId)?.members ?? []} align="left" block>
-              <div className="truncate px-3 py-2 text-sm text-foreground">{teamNameById(teams, teamId)}</div>
+              <div className="min-w-0 truncate px-3 py-2 text-sm text-foreground" title={teamNameById(teams, teamId)}>{teamNameById(teams, teamId)}</div>
             </TeamRosterTooltip>
           </li>
         ))}

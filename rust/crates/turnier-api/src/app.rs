@@ -1,7 +1,9 @@
 //! Zusammenbau des HTTP-Routers: alle Router-Module mergen, die Querschnitt-
 //! Middleware (CORS, TrustedHost) anlegen und den `AppState` anhängen.
 
-use axum::extract::{DefaultBodyLimit, Request, State};
+use std::time::Instant;
+
+use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::header::{HOST, SET_COOKIE};
 use axum::http::HeaderValue;
 use axum::middleware::Next;
@@ -44,6 +46,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(internal_scrims::router())
         .merge(crate::hud::router())
         .merge(test_mode::router(&state.config))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            server_timing,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             host_guard,
@@ -89,6 +95,48 @@ fn build_cors(state: &AppState) -> CorsLayer {
         .allow_methods(AllowMethods::mirror_request())
         .allow_headers(AllowHeaders::mirror_request())
         .allow_credentials(true)
+}
+
+const SLOW_REQUEST_MS: f64 = 300.0;
+const PREFERRED_REQUEST_MS: f64 = 100.0;
+
+async fn server_timing(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str)
+        .unwrap_or("unmatched")
+        .to_owned();
+    let started = Instant::now();
+    let mut response = next.run(request).await;
+    let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
+
+    if duration_ms > SLOW_REQUEST_MS {
+        tracing::warn!(
+            method = %method,
+            route = %route,
+            status = %response.status(),
+            duration_ms,
+            pool_size = state.pool.size(),
+            pool_idle = state.pool.num_idle(),
+            "slow turnier request"
+        );
+    } else if duration_ms > PREFERRED_REQUEST_MS {
+        tracing::debug!(
+            method = %method,
+            route = %route,
+            duration_ms,
+            pool_size = state.pool.size(),
+            pool_idle = state.pool.num_idle(),
+            "turnier request above preferred budget"
+        );
+    }
+
+    if let Ok(header) = HeaderValue::from_str(&format!("rust;dur={duration_ms:.1}")) {
+        response.headers_mut().insert("server-timing", header);
+    }
+    response
 }
 
 /// TrustedHost-Äquivalent: lässt nur Requests mit erlaubtem `Host`-Header durch

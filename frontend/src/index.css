@@ -1,7 +1,8 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@400;600;700;800&display=swap');
 @import "tailwindcss";
 @import "./brand-tokens.css";
-@import "./draft.css";
+@import "./draft.css" layer(components);
+@import "./draft-pulp.css" layer(components);
+@import "./roster-pulp.css" layer(components);
 @plugin "@tailwindcss/typography";
 
 /* Turnierplattform, DDC-Marke: Patch-Schwarz + Gold
@@ -71,6 +72,15 @@ body::before {
 h1, h2, h3, h4, .font-display {
   font-family: var(--font-display);
   letter-spacing: var(--tracking-snug);
+}
+
+@layer base {
+  html {
+    overflow-wrap: anywhere;
+  }
+  button, [role="tab"], th, nav a {
+    overflow-wrap: normal;
+  }
 }
 
 @theme inline {

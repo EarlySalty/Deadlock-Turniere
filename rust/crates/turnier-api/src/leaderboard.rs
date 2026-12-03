@@ -90,6 +90,15 @@ fn placement_order(a: Option<i64>, b: Option<i64>) -> Ordering {
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct ProfileHeadRow {
+    discord_avatar: Option<String>,
+    display_name: Option<String>,
+    bio: Option<String>,
+    avatar_filename: Option<String>,
+    rank: Option<String>,
+}
+
 /// Ein Eintrag der Turnier-Historie.
 #[derive(sqlx::FromRow)]
 struct HistoryRow {
@@ -109,29 +118,24 @@ async fn get_player_profile(
         return Err(WebError::not_found("Spieler nicht gefunden"));
     };
 
-    let discord_avatar: Option<(Option<String>,)> = sqlx::query_as(
-        r#"SELECT discord_avatar FROM turnier."sessions"
-         WHERE discord_id = $1 AND discord_avatar IS NOT NULL LIMIT 1"#,
+    let head: ProfileHeadRow = sqlx::query_as(
+        r#"SELECT avatar.discord_avatar,
+                  profile.display_name, profile.bio, profile.avatar_filename,
+                  ranks.rank
+           FROM (SELECT $1::bigint AS discord_id) identity
+           LEFT JOIN LATERAL (
+                SELECT discord_avatar FROM turnier."sessions"
+                WHERE discord_id = identity.discord_id
+                  AND discord_avatar IS NOT NULL LIMIT 1
+           ) avatar ON TRUE
+           LEFT JOIN turnier."user_profiles" profile
+             ON profile.discord_id = identity.discord_id
+           LEFT JOIN turnier."rank_cache" ranks
+             ON ranks.discord_id = identity.discord_id"#,
     )
     .bind(discord_id)
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await?;
-    let discord_avatar = discord_avatar.and_then(|r| r.0);
-
-    let profile: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        r#"SELECT display_name, bio, avatar_filename FROM turnier."user_profiles" WHERE discord_id = $1"#,
-    )
-    .bind(discord_id)
-    .fetch_optional(pool)
-    .await?;
-    let (display_name, bio, avatar_filename) = profile.unwrap_or((None, None, None));
-
-    let rank: Option<(Option<String>,)> =
-        sqlx::query_as(r#"SELECT rank FROM turnier."rank_cache" WHERE discord_id = $1"#)
-            .bind(discord_id)
-            .fetch_optional(pool)
-            .await?;
-    let rank = rank.and_then(|r| r.0);
 
     let points = player_standings(pool)
         .await?
@@ -160,11 +164,11 @@ async fn get_player_profile(
 
     Ok(Json(PlayerProfile {
         discord_name: discord_name.clone(),
-        display_name: Some(display_name.unwrap_or(discord_name)),
-        discord_avatar,
-        avatar_filename,
-        bio,
-        rank,
+        display_name: Some(head.display_name.unwrap_or(discord_name)),
+        discord_avatar: head.discord_avatar,
+        avatar_filename: head.avatar_filename,
+        bio: head.bio,
+        rank: head.rank,
         // 1:1 erhaltener Original-Bug: rank_score bekommt matches_won (siehe
         // docs/known-issues.md KI-W01), nicht den echten Rang-Score.
         rank_score: points.matches_won,

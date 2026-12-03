@@ -147,7 +147,7 @@ export function useScrimLobby(code: string | undefined) {
         { claim: leseClaimToken(code!) },
       ),
     enabled: !!code,
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) => {
       const s = query.state.data
       if (

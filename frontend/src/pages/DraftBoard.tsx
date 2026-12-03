@@ -9,10 +9,8 @@ import TeamKarte from '@/components/draft/TeamKarte'
 import BanLeiste from '@/components/draft/BanLeiste'
 import TeamSpalte from '@/components/draft/TeamSpalte'
 import HeroLeiste from '@/components/draft/HeroLeiste'
-import SplashBuehne from '@/components/draft/SplashBuehne'
 import BanStempel from '@/components/draft/BanStempel'
 import PickAnsage from '@/components/draft/PickAnsage'
-import Konfetti from '@/components/draft/Konfetti'
 import Endkarten from '@/components/draft/Endkarten'
 import LobbyBox from '@/components/draft/LobbyBox'
 import KopierKnopf from '@/components/draft/KopierKnopf'
@@ -34,7 +32,7 @@ import {
 } from '@/hooks/useDraftLobby'
 import { heroCardImageUrl, heroImageUrl, loescheClaimToken, raumUrl } from '@/hooks/draftLobbyState'
 import type { DraftHero, DraftRaumZustand } from '@/types/draft'
-import { pluralWord } from '@/lib/countLabel'
+import { pluralWord, pluralize } from '@/lib/countLabel'
 
 interface Uebergang {
   art: 'ban' | 'pick'
@@ -56,7 +54,7 @@ function Kopf({ zustand }: { zustand: DraftRaumZustand }) {
   return (
     <div
       key={abgelaufen ? 'abgelaufen' : 'laeuft'}
-      className={`relative z-20 flex flex-col items-center ${abgelaufen ? 'draft-shake' : ''}`}
+      className={`draft-arena-heading relative z-20 flex flex-col items-center ${abgelaufen ? 'draft-shake' : ''}`}
     >
       <AnimatePresence mode="wait">
         <motion.div
@@ -67,11 +65,11 @@ function Kopf({ zustand }: { zustand: DraftRaumZustand }) {
           transition={{ duration: 0.2 }}
           className="flex flex-col items-center"
         >
-          <div className="text-[10px] uppercase tracking-[0.3em] text-white/50">
+          <div className="text-xs font-semibold uppercase tracking-[0.22em] text-white/65">
             {zug?.label ?? ''}{' '}
             <span className="text-white/25">{zug?.anteil ?? ''}</span>
           </div>
-          <div className="mt-1 text-sm font-bold uppercase tracking-wide" style={{ color: farbe }}>
+          <div className="draft-arena-heading__zug wrap-anywhere" style={{ color: farbe }}>
             {zug ? `${teamName} · ${zug.action === 'ban' ? 'Bannen' : 'Pickt'}` : ''}
           </div>
         </motion.div>
@@ -80,15 +78,13 @@ function Kopf({ zustand }: { zustand: DraftRaumZustand }) {
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-[#10b981]"
+          className="mt-2 rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-bold uppercase tracking-[0.14em] text-emerald-300"
         >
           Du bist dran
         </motion.div>
       )}
       {rest !== null && (
-        <div
-          className={`mt-1 font-mono text-lg tabular-nums ${rot ? 'text-[#ef4444]' : 'text-white/80'}`}
-        >
+        <div className="draft-countdown" data-dringend={rot || undefined}>
           <span key={rest} className={`inline-block ${rot ? 'draft-shake' : ''}`}>
             {text}
           </span>
@@ -118,11 +114,11 @@ function Warteraum({
   const beideBereit = zustand.team1.ready && zustand.team2.ready
 
   return (
-    <div className="relative min-h-[calc(100vh-5rem)] overflow-hidden">
+    <div className="draft-waiting-screen relative min-h-[calc(100vh-4rem)] overflow-clip">
       <DraftHintergrund />
       <div className="relative z-10 mx-auto flex min-h-[calc(100vh-5rem)] max-w-3xl flex-col items-center justify-center gap-6 px-4 py-10">
         <div className="fade-in-up flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-4 py-1.5">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#10b981]" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-(--draft-gruen)" />
           <span className="text-[10px] uppercase tracking-[0.25em] text-white/50">
             Warten auf Spieler
           </span>
@@ -132,7 +128,7 @@ function Warteraum({
           initial={{ y: 20, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           transition={{ duration: 0.4, ease: 'easeOut' }}
-          className="text-center font-display text-4xl font-black uppercase tracking-tight md:text-6xl"
+          className="max-w-full wrap-anywhere text-center uppercase"
         >
           <span style={{ color: GOLD }}>{zustand.team1.name}</span>{' '}
           <span className="align-middle text-sm font-bold text-white/30">vs</span>{' '}
@@ -142,7 +138,7 @@ function Warteraum({
         <RaumCode code={zustand.code} />
 
         <div className="text-[9px] uppercase tracking-[0.3em] text-white/25">
-          6v6 · {zustand.bans_per_team} Bans ·{' '}
+          6v6 · {pluralize(zustand.bans_per_team, 'Ban', 'Bans')} ·{' '}
           {zustand.round_seconds > 0 ? `${zustand.round_seconds}s Timer` : 'ohne Timer'}
         </div>
 
@@ -165,8 +161,8 @@ function Warteraum({
           ))}
         </div>
 
-        {claimFehler && <p className="text-xs text-[#ef4444]">{claimFehler}</p>}
-        {aktionsFehler && <p className="text-xs text-[#ef4444]">{aktionsFehler}</p>}
+        {claimFehler && <p className="text-xs text-(--draft-rot)">{claimFehler}</p>}
+        {aktionsFehler && <p className="text-xs text-(--draft-rot)">{aktionsFehler}</p>}
 
         {beideBereit && (
           <motion.div
@@ -174,8 +170,8 @@ function Warteraum({
             animate={{ opacity: 1 }}
             className="flex items-center gap-3"
           >
-            <span className="h-10 w-10 animate-spin rounded-full border-2 border-[#10b981]/30 border-t-[#10b981]" />
-            <span className="text-xs uppercase tracking-[0.25em] text-[#10b981]">
+            <span className="h-10 w-10 animate-spin rounded-full border-2 border-(--draft-gruen)/30 border-t-(--draft-gruen)" />
+            <span className="text-xs uppercase tracking-[0.25em] text-(--draft-gruen)">
               Draft startet...
             </span>
           </motion.div>
@@ -255,20 +251,20 @@ function DraftTisch({
   const aktiverSlot2 = !istBanZug && aktivesTeam === 2 ? picks2.length : null
 
   return (
-    <div className="relative min-h-[calc(100vh-5rem)] overflow-hidden">
+    <div className="draft-arena-screen draft-arena-screen--live relative min-h-[calc(100vh-4rem)] overflow-clip">
       <DraftHintergrund mitte />
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <span className="select-none text-center font-display text-4xl font-black uppercase tracking-tight text-white/[0.05] md:text-6xl">
+        <span className="max-w-full select-none wrap-anywhere text-center font-display text-4xl font-black uppercase tracking-tight text-white/[0.05] md:text-6xl">
           {zustand.team1.name}
           <span className="mx-3 text-[0.45em] align-middle">vs</span>
           {zustand.team2.name}
         </span>
       </div>
 
-      <span className="absolute left-5 top-5 z-20 text-[11px] font-black uppercase tracking-[0.25em]" style={{ color: GOLD }}>
+      <span className="absolute left-5 top-5 z-20 min-w-0 max-w-[calc(50%-2.5rem)] truncate text-[11px] font-black uppercase tracking-[0.25em]" style={{ color: GOLD }} title={zustand.team1.name}>
         {zustand.team1.name}
       </span>
-      <span className="absolute right-5 top-5 z-20 text-[11px] font-black uppercase tracking-[0.25em]" style={{ color: BLAU }}>
+      <span className="absolute right-5 top-5 z-20 min-w-0 max-w-[calc(50%-2.5rem)] truncate text-[11px] font-black uppercase tracking-[0.25em]" style={{ color: BLAU }} title={zustand.team2.name}>
         {zustand.team2.name}
       </span>
 
@@ -284,37 +280,85 @@ function DraftTisch({
           />
         </div>
         {aktionsFehler && (
-          <p className="mt-2 text-xs text-[#ef4444]">{aktionsFehler}</p>
+          <p className="mt-2 text-xs text-(--draft-rot)">{aktionsFehler}</p>
         )}
       </div>
 
-      {ausgewaehlt && zug && !uebergang && (
-        <SplashBuehne
-          held={ausgewaehlt}
-          team={zug.team}
-          teamName={zug.team === 1 ? zustand.team1.name : zustand.team2.name}
-          istBan={istBanZug}
-          kannBestaetigen={amZug}
-          beschaeftigt={bestaetigtLaeuft}
-          onBestaetigen={onBestaetigen}
-        />
-      )}
-
-      <div className="relative z-10 mt-6 grid grid-cols-1 gap-4 px-4 pb-56 md:px-6 lg:grid-cols-[220px_1fr_220px] lg:pb-32">
-        <TeamSpalte team={1} name={zustand.team1.name} picks={picks1} aktiverSlot={aktiverSlot1} portraits={portraits} />
-        <div className="hidden lg:block" />
-        <TeamSpalte team={2} name={zustand.team2.name} picks={picks2} aktiverSlot={aktiverSlot2} portraits={portraits} />
+      <div
+        className="draft-sequence-strip relative z-20 mx-auto mt-5 flex max-w-[1580px] gap-1 overflow-x-auto px-4 pb-2 lg:px-8"
+        role="list"
+        aria-label="Draft-Reihenfolge"
+      >
+        {zustand.sequence.map((schritt) => {
+          const fertig = schritt.index < zustand.current_action_index
+          const aktuell = schritt.index === zustand.current_action_index
+          return (
+            <div
+              key={schritt.index}
+              role="listitem"
+              title={`Schritt ${schritt.index + 1}: Team ${schritt.team} ${schritt.action === 'ban' ? 'bannt' : 'pickt'}`}
+              aria-current={aktuell ? 'step' : undefined}
+              className={`min-w-[30px] flex-1 border text-center ${aktuell ? 'border-[#d5b573] bg-[#d5b573]/15 text-[#f1d6a1]' : fertig ? 'border-white/15 bg-white/5 text-white/50' : 'border-white/10 text-white/30'}`}
+            >
+              {schritt.action === 'ban' ? 'B' : 'P'}
+              <span className="ml-1 text-[9px]">{schritt.team}</span>
+            </div>
+          )
+        })}
       </div>
 
-      <HeroLeiste
-        helden={helden}
-        vergeben={vergeben}
-        modus={istBanZug ? 'ban' : 'pick'}
-        amZug={amZug}
-        auswahl={auswahl}
-        farbe={farbe}
-        onAuswahl={(name) => onAuswahl(auswahl === name ? null : name)}
-      />
+      <div className="draft-arena-layout relative z-20 mx-auto mt-5 grid w-full max-w-[1580px] grid-cols-2 items-start gap-3 px-4 pb-12 lg:grid-cols-[minmax(180px,230px)_minmax(0,1fr)_minmax(180px,230px)] lg:gap-6 lg:px-8">
+        <div className="order-2 lg:order-1">
+          <TeamSpalte team={1} name={zustand.team1.name} picks={picks1} aktiverSlot={aktiverSlot1} portraits={portraits} />
+        </div>
+
+        <div className="order-1 col-span-2 min-w-0 lg:order-2 lg:col-span-1">
+          {ausgewaehlt && zug && !uebergang && (
+            <div
+              className="sticky top-20 z-30 mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-(--draft-gold)/50 bg-[#181c24]/95 p-3 shadow-xl backdrop-blur-md"
+              role="status"
+            >
+              {heroImageUrl(ausgewaehlt.image_url) && (
+                <img src={heroImageUrl(ausgewaehlt.image_url)!} alt="" className="h-14 w-12 rounded object-cover object-top" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-xs uppercase tracking-[0.16em] text-white/55">
+                  {istBanZug ? 'Ban vorbereiten' : 'Pick vorbereiten'}
+                </div>
+                <div className="min-w-0 truncate text-lg font-bold text-white" title={ausgewaehlt.name}>{ausgewaehlt.name}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onAuswahl(null)}
+                className="rounded border border-white/20 px-3 py-2 text-sm text-white/75 hover:border-white/50"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="button"
+                onClick={onBestaetigen}
+                disabled={!amZug || bestaetigtLaeuft}
+                className="rounded border border-(--draft-gold) bg-(--draft-gold) px-4 py-2 text-sm font-bold text-[#17140c] hover:brightness-110 disabled:opacity-50"
+              >
+                {bestaetigtLaeuft ? 'Wird bestätigt …' : istBanZug ? 'Ban bestätigen' : 'Pick bestätigen'}
+              </button>
+            </div>
+          )}
+          <HeroLeiste
+            helden={helden}
+            vergeben={vergeben}
+            modus={istBanZug ? 'ban' : 'pick'}
+            amZug={amZug}
+            auswahl={auswahl}
+            farbe={farbe}
+            onAuswahl={(name) => onAuswahl(auswahl === name ? null : name)}
+          />
+        </div>
+
+        <div className="order-3 lg:order-3">
+          <TeamSpalte team={2} name={zustand.team2.name} picks={picks2} aktiverSlot={aktiverSlot2} portraits={portraits} />
+        </div>
+      </div>
 
       <AnimatePresence>
         {uebergang && zug && (
@@ -353,9 +397,8 @@ function Endbild({
   const picks2 = zustand.actions.filter((a) => a.action_type === 'pick' && a.team_slot === 2)
 
   return (
-    <div className="relative min-h-[calc(100vh-5rem)] overflow-hidden">
+    <div className="draft-arena-screen relative min-h-[calc(100vh-4rem)] overflow-clip">
       <DraftHintergrund />
-      <Konfetti />
       <div className="relative z-10 mx-auto flex max-w-6xl flex-col items-center gap-6 px-4 py-10">
         <motion.div
           initial={{ letterSpacing: '1em', opacity: 0 }}
@@ -366,7 +409,7 @@ function Endbild({
           Draft abgeschlossen
         </motion.div>
 
-        <h1 className="text-center font-display text-4xl font-black uppercase tracking-tight md:text-5xl">
+        <h1 className="max-w-full wrap-anywhere text-center font-display text-4xl font-black uppercase tracking-tight md:text-5xl">
           <motion.span
             initial={{ x: -30, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
@@ -421,7 +464,7 @@ function Endbild({
             type="button"
             onClick={onRematch}
             disabled={rematchLaeuft}
-            className="rounded-lg bg-[#c8a86b] px-5 py-2 text-[10px] font-black uppercase tracking-[0.2em] text-[#0b0b0b] disabled:opacity-50"
+            className="rounded-lg bg-(--draft-gold) px-5 py-2 text-[10px] font-black uppercase tracking-[0.2em] text-(--draft-tinte) disabled:opacity-50"
           >
             Rematch
           </motion.button>
@@ -433,7 +476,7 @@ function Endbild({
           </Link>
         </div>
 
-        {rematchFehler && <p className="text-xs text-[#ef4444]">{rematchFehler}</p>}
+        {rematchFehler && <p className="text-xs text-(--draft-rot)">{rematchFehler}</p>}
       </div>
     </div>
   )
@@ -452,7 +495,7 @@ export default function DraftBoard() {
   const wiederholung = useLobbyRetry(code)
   const [auswahl, setAuswahl] = useState<string | null>(null)
   const [uebergang, setUebergang] = useState<Uebergang | null>(null)
-  const bekanntRef = useRef<number | null>(null)
+  const bekanntRef = useRef<{ raum: string; anzahl: number } | null>(null)
 
   const heldenListe = useMemo(() => helden.data?.heroes ?? [], [helden.data])
 
@@ -473,13 +516,17 @@ export default function DraftBoard() {
   useEffect(() => {
     const s = lobby.data
     if (!s) return
-    if (bekanntRef.current === null) {
-      bekanntRef.current = s.actions.length
+    if (!bekanntRef.current || bekanntRef.current.raum !== s.code) {
+      bekanntRef.current = { raum: s.code, anzahl: s.actions.length }
       return
     }
-    if (s.actions.length > bekanntRef.current) {
+    if (s.actions.length < bekanntRef.current.anzahl) {
+      bekanntRef.current.anzahl = s.actions.length
+      return
+    }
+    if (s.actions.length > bekanntRef.current.anzahl) {
       const neu = s.actions[s.actions.length - 1]
-      bekanntRef.current = s.actions.length
+      bekanntRef.current.anzahl = s.actions.length
       const held = heldenListe.find((h) => h.name === neu.hero_name)
       if (!held || s.phase !== 'laeuft') return
       const id = window.setTimeout(() => {

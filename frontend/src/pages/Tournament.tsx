@@ -757,12 +757,12 @@ export default function Tournament() {
                            </Button>
                         </div>
                      ) : userTeam ? (
-                        <div className="flex items-center justify-between p-4 rounded-lg border border-primary/20 bg-primary/5">
-                           <div className="flex items-center gap-3 text-primary">
-                              <Shield size={20} />
-                              <div>
+                        <div className="flex items-center justify-between gap-3 p-4 rounded-lg border border-primary/20 bg-primary/5">
+                           <div className="flex min-w-0 items-center gap-3 text-primary">
+                              <Shield size={20} className="shrink-0" />
+                              <div className="min-w-0">
                                 <p className="text-xs uppercase font-bold tracking-widest opacity-60 leading-none mb-1">Eingetragen mit</p>
-                                <p className="font-bold uppercase tracking-wider text-sm">{userTeam.name}</p>
+                                <p className="wrap-anywhere font-bold uppercase tracking-wider text-sm">{userTeam.name}</p>
                               </div>
                            </div>
                            <Button variant="primary" size="sm" onClick={() => setActiveTab('teams')}>
@@ -822,7 +822,12 @@ export default function Tournament() {
         )}
 
         {activeTab === 'teams' && (
-          <div className="space-y-8">
+          <div className="dl-roster space-y-8">
+            <div className="dl-roster__masthead">
+              <span>{tournament.name}</span>
+              <h2>TEAMS <em>&</em> SPIELER</h2>
+              <p>Jedes Team. Jeder Name. Auf einen Blick.</p>
+            </div>
             <div className={`grid min-w-0 gap-6 ${userTeam || (isSignupOpen && !soloOnly && isLoggedIn && !userHasSoloSignup) ? 'xl:grid-cols-[minmax(14rem,260px)_minmax(0,1fr)]' : ''}`}>
               {(userTeam || (isSignupOpen && !soloOnly && isLoggedIn && !userHasSoloSignup)) && <div className="space-y-6">
                  {isSignupOpen && !soloOnly && isLoggedIn && !userTeam && !userHasSoloSignup && (
@@ -867,13 +872,13 @@ export default function Tournament() {
                       </div>
                       <div>
                         <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-1">Dein Team</p>
-                        <h3 className="text-xl font-bold uppercase tracking-tight text-foreground">{userTeam.name}</h3>
+                        <h3 className="wrap-anywhere text-xl font-bold uppercase tracking-tight text-foreground">{userTeam.name}</h3>
                       </div>
 
                       <div className="space-y-3">
                         {userTeam.members.map((m, i) => (
                           <div key={m.id ?? i} className="flex items-center justify-between gap-2 text-xs border-b border-white/5 pb-2 last:border-0">
-                            <span className="font-bold text-foreground uppercase tracking-wide">{playerName(m.discord_name)}</span>
+                            <span className="min-w-0 wrap-anywhere font-bold text-foreground uppercase tracking-wide">{playerName(m.discord_name)}</span>
                             <span className="flex shrink-0 items-center gap-2">
                               {m.role === 'captain' && <span className="text-[10px] text-primary font-bold uppercase">Captain</span>}
                               {m.is_bench && <span className="text-[10px] text-muted font-bold uppercase">Ersatz</span>}
@@ -927,9 +932,9 @@ export default function Tournament() {
                  )}
               </div>}
 
-              <div className="min-w-0 space-y-6">
+              <div className="dl-roster__teams min-w-0 space-y-6">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold uppercase tracking-widest text-muted">Gemeldete Teams</h3>
+                  <h3 className="uppercase">Gemeldete Teams</h3>
                   <span className="text-xs font-bold text-foreground bg-white/5 px-2 py-1 rounded-lg border border-white/5">
                     {tournament.teams.length}
                   </span>
@@ -943,23 +948,23 @@ export default function Tournament() {
                     const recruiting = recruitingLabel(team.recruitment_status, teamFull && !benchOpen)
                     const isMyTeam = userTeam?.id === team.id
                     return (
-                      <Card key={team.id} className={`p-5 transition-all group ${isMyTeam ? 'border-primary/50' : 'hover:border-white/20'}`}>
-                        <div className="space-y-4">
+                      <div key={team.id} className="dl-roster__team group min-w-0 p-5 transition-all duration-300" data-own={isMyTeam || undefined}>
+                        <div className="relative z-10 space-y-4">
                           <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <h4 className="font-bold text-foreground uppercase tracking-wide group-hover:text-primary transition-colors">{team.name}</h4>
+                            <div className="min-w-0">
+                              <h4 className="dl-roster__team-name wrap-anywhere group-hover:text-primary transition-colors">{team.name}</h4>
                               <p className="text-[10px] text-muted font-bold uppercase mt-1">
                                 {lineup.starters} / {tournament.team_size} {benchSlots > 0 ? 'Stammspieler' : 'Mitglieder'}
                               </p>
                             </div>
                             {!soloOnly && (
-                              <span className={`text-[10px] px-2 py-0.5 rounded-lg border font-bold uppercase tracking-widest ${recruiting.color}`}>
+                              <span className={`shrink-0 text-[10px] px-2 py-0.5 rounded-lg border font-bold uppercase tracking-widest ${recruiting.color}`}>
                                 {recruiting.text}
                               </span>
                             )}
                           </div>
 
-                          <ul className="space-y-1.5 border-t border-border/60 pt-3" aria-label={`Mitglieder von ${team.name}`}>
+                          <ul className="dl-roster__team-members space-y-1.5 p-3" aria-label={`Mitglieder von ${team.name}`}>
                             {team.members.length === 0 && (
                               <li className="text-xs text-muted">Noch keine Spieler im Team.</li>
                             )}
@@ -968,10 +973,10 @@ export default function Tournament() {
                               {m.is_bench && !seats[i - 1]?.is_bench && (
                                 <li className="px-3 pt-2 text-[10px] font-bold uppercase tracking-widest text-muted">Ersatzbank</li>
                               )}
-                              <li className="flex min-w-0 items-center justify-between gap-3 rounded-md bg-white/5 px-3 py-2">
+                              <li className="flex min-w-0 items-center justify-between gap-3 px-3 py-2">
                                 <span className="flex min-w-0 items-center gap-2">
                                   <User size={14} className="shrink-0 text-muted" />
-                                  <span className="min-w-0 break-words text-sm font-medium text-foreground">
+                                  <span className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
                                     {playerName(m.discord_name)}
                                   </span>
                                 </span>
@@ -1026,7 +1031,7 @@ export default function Tournament() {
                             </div>
                           )}
                         </div>
-                      </Card>
+                      </div>
                     )
                   })}
                 </div>
@@ -1062,7 +1067,7 @@ export default function Tournament() {
                       className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card/60 px-3 py-3"
                     >
                       <User size={15} className="shrink-0 text-muted" />
-                      <span className="min-w-0 break-words text-sm font-medium text-foreground">
+                      <span className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
                         {playerName(signup.discord_name)}
                       </span>
                     </li>

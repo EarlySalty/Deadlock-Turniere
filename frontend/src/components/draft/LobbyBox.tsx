@@ -14,7 +14,7 @@ export default function LobbyBox({
   if (lobby.status === 'keine' || lobby.status === 'angefordert') {
     return (
       <div className="flex items-center justify-center gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-6 py-4">
-        <span className="h-5 w-5 animate-spin rounded-full border-2 border-[#c8a86b]/30 border-t-[#c8a86b]" />
+        <span className="h-5 w-5 animate-spin rounded-full border-2 border-(--draft-gold)/30 border-t-(--draft-gold)" />
         <span className="text-xs uppercase tracking-[0.25em] text-white/50">
           Lobby wird erstellt...
         </span>
@@ -24,8 +24,8 @@ export default function LobbyBox({
 
   if (lobby.status === 'fehler') {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-xl border border-[#ef4444]/30 bg-[#ef4444]/[0.06] px-6 py-4">
-        <span className="text-xs text-[#ef4444]">
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-(--draft-rot)/30 bg-(--draft-rot)/[0.06] px-6 py-4">
+        <span className="text-xs text-(--draft-rot)">
           Lobby konnte nicht erstellt werden, bitte selbst anlegen
         </span>
         <button
@@ -45,7 +45,7 @@ export default function LobbyBox({
       initial={{ opacity: 0, scale: 0.9, y: 20 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ type: 'spring', stiffness: 200 }}
-      className="flex flex-wrap items-center justify-center gap-x-5 gap-y-3 rounded-xl border border-[#c8a86b]/30 bg-[#c8a86b]/[0.05] px-6 py-4"
+      className="flex flex-wrap items-center justify-center gap-x-5 gap-y-3 rounded-xl border border-(--draft-gold)/30 bg-(--draft-gold)/[0.05] px-6 py-4"
     >
       <span className="flex items-baseline gap-3">
         <span className="text-[10px] uppercase tracking-[0.3em] text-white/40">Lobby</span>

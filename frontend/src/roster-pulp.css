@@ -1,0 +1,97 @@
+.dl-roster {
+  --roster-cream: #efe3c7;
+  --roster-gold: #d1a96c;
+  --roster-dark: #182124;
+}
+.dl-roster__masthead {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(20px,3.6vw,42px) clamp(22px,4.2vw,52px);
+  background: linear-gradient(110deg,#233a3c,#162527 72%);
+  border-top: 3px solid #b99c70;
+  border-bottom: 3px double #b99c70;
+  color: var(--roster-cream);
+}
+.dl-roster__masthead:before {
+  content:'✦';
+  position:absolute;
+  font: bold clamp(120px,14vw,220px) Georgia,serif;
+  color:rgba(230,199,149,.065);
+  right:8%;top:-20%;
+  pointer-events:none;
+}
+.dl-roster__masthead>span {
+  display: block;
+  overflow-wrap: anywhere;
+  font: 800 11px/1.2 ui-monospace,monospace;
+  color:#d5be96;
+  letter-spacing:.2em;
+}
+.dl-roster__masthead h2{
+  --font-display: Impact,"Arial Narrow",sans-serif;
+  --tracking-snug: -.025em;
+  position:relative;
+  font: 900 clamp(42px,6vw,83px)/.96 var(--font-display);
+  letter-spacing:var(--tracking-snug);
+  margin-top:9px;
+  text-transform:uppercase;
+}
+.dl-roster__masthead h2 em{font:italic 700 .7em Georgia,serif;color:#cfa36c;}
+.dl-roster__masthead p{position:relative;font:italic 500 17px Georgia,serif;color:#d6ccbc;margin-top:15px;}
+.dl-roster__team{
+  position:relative;
+  border: 1px solid rgba(203,168,109,.47);
+  border-radius:0;
+  background:
+    linear-gradient(140deg,rgba(208,176,112,.07),transparent 38%),
+    #1b2526;
+  box-shadow: 3px 4px 0 #0e1213;
+}
+.dl-roster__team {
+  --color-muted:#b9c0b6;
+  border-top:4px solid #659b9b;
+}
+.dl-roster__team:hover {border-color:rgba(209,169,108,.75);border-top-color:#79b3b3;}
+.dl-roster__team[data-own] {
+  border-color:rgba(209,169,108,.9);
+  border-top-color:var(--roster-gold);
+  box-shadow: 3px 4px 0 #0e1213, 0 0 0 1px rgba(209,169,108,.35);
+}
+.dl-roster__team-name{
+  --font-display: Impact,"Arial Narrow",sans-serif;
+  --tracking-snug: .04em;
+  font:900 clamp(20px,2.5vw,29px)/1.1 var(--font-display);
+  letter-spacing:var(--tracking-snug);
+  text-transform:uppercase;
+  color:var(--roster-cream);
+  text-wrap:balance;
+}
+.dl-roster__team-members {
+  background:rgba(9,16,19,.5);
+  border-top:1px solid rgba(222,196,141,.35);
+  border-bottom:1px solid rgba(222,196,141,.35);
+  border-radius:0;
+}
+.dl-roster__team-members li{
+  border-radius:0;
+  background:rgba(232,213,174,.038);
+  border-left:2px solid rgba(217,181,118,.35);
+}
+.dl-roster__teams >div >h3{
+  --font-display: Impact,"Arial Narrow",sans-serif;
+  font:800 24px/1.1 var(--font-display);
+  color:#e9d8b7;
+}
+@media(max-width:640px){
+ .dl-roster__masthead{padding:24px;}
+ .dl-roster__masthead h2{font-size:45px;}
+ .dl-roster__masthead p{font-size:15px;}
+}
+.ddc-occult-title {
+  --font-display: Georgia,"Times New Roman",serif;
+  --tracking-snug: .045em;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: var(--tracking-snug);
+  text-transform: uppercase;
+}
