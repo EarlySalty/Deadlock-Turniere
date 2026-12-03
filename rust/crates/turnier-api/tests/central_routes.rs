@@ -3832,11 +3832,70 @@ impl turnier_steam::RankResolver for LiveRankDownResolver {
 
     async fn cached_rank_profiles(
         &self,
-        _discord_ids: &[String],
+        discord_ids: &[String],
     ) -> turnier_steam::SteamResult<std::collections::HashMap<String, turnier_core::RankProfile>>
     {
-        Ok(std::collections::HashMap::new())
+        Ok(discord_ids
+            .iter()
+            .filter_map(|id| Some((id.clone(), cached_profile(id.parse().ok()?))))
+            .collect())
     }
+}
+
+fn cached_rank_score(discord_id: i64) -> i64 {
+    500 + discord_id % 100
+}
+
+fn cached_profile(discord_id: i64) -> turnier_core::RankProfile {
+    turnier_core::RankProfile {
+        steam_id: None,
+        rank: None,
+        rank_tier: None,
+        subrank: None,
+        rank_score: cached_rank_score(discord_id),
+        source: "cache".into(),
+    }
+}
+
+async fn assert_members_carry_cached_scores(pool: &Pool, tournament_id: i64) {
+    let members: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT m.discord_id, m.rank_score FROM turnier.team_members m JOIN turnier.teams t ON t.id = m.team_id WHERE t.tournament_id = $1",
+    )
+    .bind(tournament_id)
+    .fetch_all(pool)
+    .await
+    .expect("team members");
+    assert!(!members.is_empty());
+    for (discord_id, score) in members {
+        assert_eq!(score, cached_rank_score(discord_id), "member {discord_id}");
+    }
+}
+
+#[tokio::test]
+async fn assign_random_uses_cached_ranks_when_live_rank_refresh_fails() {
+    let ctx = setup().await;
+    let mut state = build_test_state(&ctx.pool).await;
+    state.rank_resolver = Arc::new(LiveRankDownResolver);
+    let app = build_router(state);
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_tournament(&ctx.pool, "Zufall bei Rang-Ausfall", "registration", 6).await;
+    seed_balance_signups(&ctx.pool, tournament).await;
+    let (status, body) = send_json(
+        &app,
+        Some(&admin),
+        Method::POST,
+        &format!("/api/admin/tournaments/{tournament}/assign-random"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body["teams_created"]
+            .as_i64()
+            .is_some_and(|count| count > 0),
+        "{body}"
+    );
+    assert_members_carry_cached_scores(&ctx.pool, tournament).await;
 }
 
 #[tokio::test]
@@ -3861,6 +3920,7 @@ async fn auto_finalize_uses_cached_ranks_when_live_rank_refresh_fails() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["final_team_count"], json!(2));
+    assert_members_carry_cached_scores(&ctx.pool, tournament).await;
 }
 
 #[tokio::test]

@@ -20,6 +20,11 @@ export function effectiveFormation(t: FormationSource): TeamFormation {
   return t.team_formation
 }
 
+export function preAssignsOnePlayerTeams(t: FormationSource & Pick<Tournament, 'team_size'>): boolean {
+  const formation = effectiveFormation(t)
+  return t.invite_mode === 'solo_only' && t.team_size <= 1 && formation !== 'auto' && formation !== 'captain_pick'
+}
+
 export function effectiveMatchFormat(t: Pick<Tournament, 'match_format'>): MatchFormat {
   return t.match_format === 'single_match' ? 'single_match' : 'tournament'
 }

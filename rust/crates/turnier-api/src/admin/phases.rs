@@ -1,6 +1,6 @@
 //! Phasen-Steuerung: Check-in finalisieren und Solo-Spieler zufällig verteilen.
 //! Delegiert an [`turnier_engine::finalize_checkin`] /
-//! [`turnier_engine::assign_random_teams`].
+//! [`turnier_engine::assign_random_teams_with_profiles`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 
 use turnier_core::{InviteMode, TeamFormation};
 use turnier_engine::{
-    assign_random_teams, finalize_checkin, unassigned_signup_discord_ids, FinalizeCheckinParams,
-    FinalizeCheckinResult, SoloShuffler,
+    assign_random_teams_with_profiles, finalize_checkin, unassigned_signup_discord_ids,
+    FinalizeCheckinParams, FinalizeCheckinResult, SoloShuffler,
 };
 
 use crate::error::{WebError, WebResult};
@@ -361,14 +361,13 @@ async fn assign_random(
 ) -> WebResult<Json<Value>> {
     load_tournament_or_404(&state.pool, tournament_id).await?;
 
+    let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
+    let profiles =
+        super::solo_balance::profiles_with_cache_fallback(&state, tournament_id, &ids).await?;
     let mut shuffler = TimeSeededShuffler::new();
-    let teams_created = assign_random_teams(
-        &state.pool,
-        state.rank_resolver.as_ref(),
-        tournament_id,
-        &mut shuffler,
-    )
-    .await?;
+    let teams_created =
+        assign_random_teams_with_profiles(&state.pool, &profiles, tournament_id, &mut shuffler)
+            .await?;
 
     Ok(Json(
         json!({ "status": "ok", "teams_created": teams_created }),

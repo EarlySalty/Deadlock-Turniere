@@ -21,7 +21,7 @@ import ChoiceCards from './settings/ChoiceCards'
 import GameRulesFields from './settings/GameRulesFields'
 import SpecialSettingsFields from './settings/SpecialSettingsFields'
 import TeamFormationFields from './settings/TeamFormationFields'
-import { effectiveFormation, formationEditable } from '@/lib/pugSettings'
+import { effectiveFormation, formationEditable, preAssignsOnePlayerTeams } from '@/lib/pugSettings'
 import { SettingsSection, SubHeading } from './settings/SettingsSection'
 import { BasicsFields, DateFields, MatchFormatFields, ReminderFields } from './settings/StandardFields'
 import { autoFormatSelectable, buildUpdatePayload, editDateEntries, initialEditState, type EditForm } from './settings/editForm'
@@ -347,7 +347,7 @@ export default function TournamentManager({
         )}
         {tournament.status === 'registration' && (
           <p className="text-xs text-muted">
-            {tournament.invite_mode === 'solo_only' && tournament.team_size <= 1
+            {preAssignsOnePlayerTeams(tournament)
               ? 'Bei 1v1 spielt jeder für sich. Beim Öffnen des Check-ins, auch automatisch zur geplanten Zeit, bekommt jeder angemeldete Spieler sein eigenes Team. Ohne Anmeldung bleibt die Anmeldung auch nach der geplanten Zeit offen.'
               : effectiveFormation(tournament) === 'auto'
               ? 'Nach dem Öffnen checken die Spieler ein. Beim Abschluss des Check-ins verteilt der Bot alle Eingecheckten nach Rang auf ausgeglichene Teams. Im Team-Builder unter „Teilnehmer“ kannst du danach noch tauschen.'

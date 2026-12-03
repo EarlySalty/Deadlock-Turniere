@@ -5,6 +5,7 @@ import {
   effectiveFormation,
   inviteModeForFormation,
   pugSettingsOf,
+  preAssignsOnePlayerTeams,
   pugUpdatePayload,
 } from '../src/lib/pugSettings.ts'
 import { formatCountdown, mergePlayerNames, secondsLeft } from '../src/lib/captainPick.ts'
@@ -51,4 +52,13 @@ test('Namen aus dem Pool bleiben bekannt, nachdem der Spieler gewählt wurde', (
   const first = mergePlayerNames(new Map(), { captain_pick: { pool: [pool] } })
   const second = mergePlayerNames(first, { captain_pick: { pool: [] }, players: [{ player_key: '1', display_name: null, rank_label: null }] })
   assert.equal(second.get('1').display_name, 'Anna')
+})
+
+test('1v1 bekommt nur ohne Rangverteilung beim Check-in eigene Teams', () => {
+  assert.equal(preAssignsOnePlayerTeams({ invite_mode: 'solo_only', team_formation: 'orga', team_size: 1 }), true)
+  assert.equal(preAssignsOnePlayerTeams({ invite_mode: 'solo_only', team_size: 1 }), true)
+  assert.equal(preAssignsOnePlayerTeams({ invite_mode: 'solo_only', team_formation: 'auto', team_size: 1 }), false)
+  assert.equal(preAssignsOnePlayerTeams({ invite_mode: 'solo_only', team_formation: 'captain_pick', team_size: 1 }), false)
+  assert.equal(preAssignsOnePlayerTeams({ invite_mode: 'solo_only', team_formation: 'orga', team_size: 6 }), false)
+  assert.equal(preAssignsOnePlayerTeams({ invite_mode: 'always', team_formation: 'orga', team_size: 1 }), false)
 })
