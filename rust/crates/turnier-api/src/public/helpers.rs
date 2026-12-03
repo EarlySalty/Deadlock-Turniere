@@ -226,10 +226,10 @@ macro_rules! member_select {
     };
 }
 
-const MEMBER_SELECT: &str = member_select!("WHERE tm.team_id = $1 ORDER BY tm.is_bench, tm.joined_at");
+const MEMBER_SELECT: &str = member_select!("WHERE tm.team_id = $1 ORDER BY tm.is_bench, tm.joined_at, tm.id");
 
 const MEMBER_SELECT_BATCH: &str =
-    member_select!("WHERE tm.team_id = ANY($1) ORDER BY tm.team_id, tm.is_bench, tm.joined_at");
+    member_select!("WHERE tm.team_id = ANY($1) ORDER BY tm.team_id, tm.is_bench, tm.joined_at, tm.id");
 
 /// Eine angereicherte Member-Zeile (Namens-Kandidaten + Rangfelder).
 struct MemberRow {
@@ -357,7 +357,7 @@ pub async fn load_teams_for_tournament(
 ) -> WebResult<Vec<Team>> {
     let pool = &state.pool;
     let team_rows: Vec<TeamRow> =
-        sqlx::query_as(r#"SELECT * FROM turnier."teams" WHERE tournament_id = $1"#)
+        sqlx::query_as(r#"SELECT * FROM turnier."teams" WHERE tournament_id = $1 ORDER BY id"#)
             .bind(tournament_id)
             .fetch_all(pool)
             .await?;
@@ -402,7 +402,7 @@ pub async fn load_teams_for_tournament(
 /// (routes.py:159). Bewusst OHNE Rang-Anreicherung, 1:1 zum Original.
 pub async fn load_teams_public(pool: &Pool, tournament_id: i64) -> WebResult<Vec<TeamPublic>> {
     let team_rows: Vec<TeamRow> =
-        sqlx::query_as(r#"SELECT * FROM turnier."teams" WHERE tournament_id = $1"#)
+        sqlx::query_as(r#"SELECT * FROM turnier."teams" WHERE tournament_id = $1 ORDER BY id"#)
             .bind(tournament_id)
             .fetch_all(pool)
             .await?;
@@ -562,7 +562,7 @@ const SIGNUP_SELECT: &str = "SELECT ts.id, ts.tournament_id, ts.discord_id, \
         WHERE discord_name IS NOT NULL AND discord_name != '' GROUP BY discord_id) tm \
         ON tm.discord_id = ts.discord_id \
     LEFT JOIN turnier.\"user_profiles\" p ON p.discord_id = ts.discord_id \
-    WHERE ts.tournament_id = $1 ORDER BY ts.signed_up_at DESC";
+    WHERE ts.tournament_id = $1 ORDER BY ts.signed_up_at DESC, ts.id DESC";
 
 async fn load_signup_rows(pool: &Pool, tournament_id: i64) -> WebResult<Vec<SignupRow>> {
     let rows = sqlx::query(SIGNUP_SELECT)
@@ -758,7 +758,7 @@ pub async fn load_bracket_matches(
                 team2_id, winner_id, status, source_match1_id, source_match2_id,
                 loser_to_match_id, loser_to_slot, deadlock_match_id, match_duration_s,
                 match_stats, hero_assignments, scheduled_at, on_stream, played_at
-         FROM turnier."bracket_matches" WHERE tournament_id = $1 ORDER BY round, position"#,
+         FROM turnier."bracket_matches" WHERE tournament_id = $1 ORDER BY round, position, id"#,
     )
     .bind(tournament_id)
     .fetch_all(pool)

@@ -29,6 +29,7 @@ pub mod internal_pug;
 pub mod internal_scrims;
 pub mod leaderboard;
 pub mod league_view;
+pub mod mcp;
 pub mod observer;
 pub mod operations;
 pub mod public;
