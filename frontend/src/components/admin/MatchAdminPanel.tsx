@@ -14,7 +14,8 @@ import {
   useSetMatchStreamFlag,
   useStartMatch,
 } from '@/hooks/useTournament'
-import type { AdminBracketMatch as BracketMatch, AdminMatchGame as MatchGame, Team } from '@/types/tournament'
+import type { AdminBracketMatch as BracketMatch, AdminMatchGame as MatchGame, AutoLobbyNotice as AutoLobbyNoticeData, Team } from '@/types/tournament'
+import AutoLobbyNotice from '@/components/admin/AutoLobbyNotice'
 import {
   AlertCircle,
   Copy,
@@ -39,6 +40,7 @@ interface MatchAdminPanelProps {
   onRefresh?: () => void
   allowManualOverride?: boolean
   allowResultReset?: boolean
+  autoLobbyNotices?: AutoLobbyNoticeData[]
 }
 
 type ActionKey = 'create' | 'start' | 'result' | 'leave'
@@ -104,6 +106,7 @@ export default function MatchAdminPanel({
   onRefresh,
   allowManualOverride = false,
   allowResultReset = false,
+  autoLobbyNotices,
 }: MatchAdminPanelProps) {
   const createLobbyMutation = useCreateLobby()
   const startMatchMutation = useStartMatch()
@@ -520,6 +523,9 @@ export default function MatchAdminPanel({
 
         <div className="space-y-3 border-t border-border pt-4">
           <p className="text-xs font-medium uppercase tracking-wider text-muted">Lobby</p>
+          {canCreateLobby && (
+            <AutoLobbyNotice notices={autoLobbyNotices} kind="bracket" matchId={match.id} />
+          )}
           <div className="flex flex-wrap gap-2">
             {canCreateLobby && (
               <Button

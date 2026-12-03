@@ -157,6 +157,7 @@ task_connections = 4
 invite_timeout_seconds = 30
 result_timeout_seconds = 45
 create_timeout_seconds = 45
+create_convar_timeout_seconds = 12
 start_timeout_seconds = 45
 control_timeout_seconds = 20
 convars_timeout_seconds = 30

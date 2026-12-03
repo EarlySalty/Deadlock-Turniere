@@ -135,6 +135,7 @@ export interface TournamentDetail extends Tournament {
   guest_ids: string[]
   duplicate_name_ids: string[]
   checked_in_ids: string[]
+  auto_lobby_notices: AutoLobbyNotice[]
 }
 
 export interface BracketMiniGroup {
@@ -356,6 +357,18 @@ export interface MatchGame {
   match_stats: string | null
   created_at: string
   completed_at: string | null
+}
+
+export type MatchKind = 'bracket' | 'group'
+
+export interface AutoLobbyNotice {
+  match_kind: MatchKind
+  match_id: number
+  state: 'waiting' | 'stopped' | 'failed'
+  reason: 'timeout' | 'rejected'
+  failures: number
+  max_failures: number
+  next_attempt_at: string | null
 }
 
 export interface LobbyAccess {

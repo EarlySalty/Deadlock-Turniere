@@ -30,6 +30,8 @@ import {
 } from 'lucide-react'
 import { teamNameById } from '@/lib/teamName'
 import { LOBBY_CODE_NOT_DELIVERED, lobbyDeliveryMessage, lobbyResendMessage } from '@/lib/lobbyDelivery'
+import AutoLobbyNotice from '@/components/admin/AutoLobbyNotice'
+import type { AutoLobbyNotice as AutoLobbyNoticeData } from '@/types/tournament'
 
 interface GroupMatchAdminPanelProps {
   tournamentId: number
@@ -37,6 +39,7 @@ interface GroupMatchAdminPanelProps {
   teams: Team[]
   onRefresh?: () => void
   league?: boolean
+  autoLobbyNotices?: AutoLobbyNoticeData[]
 }
 
 function currentRoundOf(group: Group): number | null {
@@ -106,6 +109,7 @@ export default function GroupMatchAdminPanel({
   teams,
   onRefresh,
   league = false,
+  autoLobbyNotices,
 }: GroupMatchAdminPanelProps) {
   const submitResultMutation = useSubmitMatchResult()
   const createLobbyMutation = useCreateGroupLobby()
@@ -380,6 +384,12 @@ export default function GroupMatchAdminPanel({
         <p className="mt-3 text-sm text-success">
           Gewinner: <span className="font-semibold">{winnerName}</span>
         </p>
+      )}
+
+      {canCreateLobby && (
+        <div className="mt-3 empty:hidden">
+          <AutoLobbyNotice notices={autoLobbyNotices} kind="group" matchId={match.id} />
+        </div>
       )}
 
       <div className="mt-4 flex flex-wrap gap-2 empty:hidden">

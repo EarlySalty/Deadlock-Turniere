@@ -11,7 +11,10 @@
 use serde::Serialize;
 use sqlx::Row;
 
-use crate::error::MatchResult;
+use crate::error::{MatchResult, SteamTaskError};
+use crate::kind::MatchKind;
+use crate::lobby::AUTO_SOURCE;
+use crate::lobby_attempts::{self, AutoDecision};
 use crate::MatchManager;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -19,6 +22,37 @@ pub struct AutoLobbyRun {
     pub active: bool,
     pub created: usize,
     pub failed: usize,
+    pub deferred: usize,
+    pub halted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoStep {
+    Created,
+    Deferred,
+    Failed,
+    Halted,
+}
+
+impl AutoLobbyRun {
+    fn absorb(&mut self, step: AutoStep) {
+        match step {
+            AutoStep::Created => self.created += 1,
+            AutoStep::Deferred => self.deferred += 1,
+            AutoStep::Failed => self.failed += 1,
+            AutoStep::Halted => {
+                self.failed += 1;
+                self.halted = true;
+            }
+        }
+    }
+}
+
+fn halts_batch(err: &SteamTaskError) -> bool {
+    matches!(
+        err,
+        SteamTaskError::Timeout { .. } | SteamTaskError::Failed(_) | SteamTaskError::Bridge(_)
+    )
 }
 
 impl MatchManager {
@@ -52,31 +86,61 @@ impl MatchManager {
 
         let group_ids = self.auto_lobby_group_match_ids(tournament_id).await?;
 
-        for match_id in bracket_ids {
-            match self.create_lobby(tournament_id, match_id).await {
-                Ok(_) => run.created += 1,
-                Err(err) => {
-                    run.failed += 1;
-                    tracing::error!(
-                        tournament_id, match_id, error = %err,
-                        "Auto-Lobby für Bracket-Match fehlgeschlagen"
-                    );
-                }
-            }
-        }
-        for match_id in group_ids {
-            match self.create_group_lobby(tournament_id, match_id).await {
-                Ok(_) => run.created += 1,
-                Err(err) => {
-                    run.failed += 1;
-                    tracing::error!(
-                        tournament_id, match_id, error = %err,
-                        "Auto-Lobby für Group-Match fehlgeschlagen"
-                    );
-                }
+        let candidates = bracket_ids
+            .into_iter()
+            .map(|id| (MatchKind::Bracket, id))
+            .chain(group_ids.into_iter().map(|id| (MatchKind::Group, id)));
+        for (kind, match_id) in candidates {
+            run.absorb(
+                self.auto_create_lobby(tournament_id, kind, match_id)
+                    .await?,
+            );
+            if run.halted {
+                break;
             }
         }
         Ok(run)
+    }
+
+    async fn auto_create_lobby(
+        &self,
+        tournament_id: i64,
+        kind: MatchKind,
+        match_id: i64,
+    ) -> MatchResult<AutoStep> {
+        let now = turnier_core::now_utc();
+        let history = lobby_attempts::recent_for_match(&self.pool, kind, match_id, now).await?;
+        let decision = lobby_attempts::auto_decision(&history, now);
+        if decision != AutoDecision::Allowed {
+            tracing::info!(
+                tournament_id,
+                match_id,
+                match_kind = kind.as_str(),
+                decision = ?decision,
+                "Auto-Lobby zurückgestellt"
+            );
+            return Ok(AutoStep::Deferred);
+        }
+        match self
+            .create_lobby_for_match(kind, tournament_id, match_id, AUTO_SOURCE)
+            .await
+        {
+            Ok(_) => Ok(AutoStep::Created),
+            Err(err) => {
+                tracing::error!(
+                    tournament_id,
+                    match_id,
+                    match_kind = kind.as_str(),
+                    error = %err,
+                    "Auto-Lobby fehlgeschlagen"
+                );
+                if halts_batch(&err) {
+                    Ok(AutoStep::Halted)
+                } else {
+                    Ok(AutoStep::Failed)
+                }
+            }
+        }
     }
 
     async fn auto_lobby_group_match_ids(&self, tournament_id: i64) -> MatchResult<Vec<i64>> {
@@ -131,11 +195,11 @@ impl MatchManager {
         .collect();
 
         for match_id in next_ids {
-            if let Err(err) = self.create_lobby(tournament_id, match_id).await {
-                tracing::error!(
-                    tournament_id, completed_match_id, next_match = match_id, error = %err,
-                    "Auto-Lobby für Folge-Match fehlgeschlagen"
-                );
+            let step = self
+                .auto_create_lobby(tournament_id, MatchKind::Bracket, match_id)
+                .await?;
+            if step == AutoStep::Halted {
+                break;
             }
         }
         Ok(())

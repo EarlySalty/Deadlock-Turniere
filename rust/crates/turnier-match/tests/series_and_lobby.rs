@@ -164,6 +164,60 @@ async fn fetch_result_lehnt_nicht_in_progress_ab() {
 }
 
 #[tokio::test]
+async fn auto_lobby_failure_backs_off_instead_of_retrying_every_tick() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let tid = insert_tournament(&pool, "T", false, true).await;
+    let team1 = insert_team(&pool, tid, "Alpha").await;
+    let team2 = insert_team(&pool, tid, "Beta").await;
+    let team3 = insert_team(&pool, tid, "Gamma").await;
+    let team4 = insert_team(&pool, tid, "Delta").await;
+    let first = insert_bracket_match(&pool, tid, 1, 0, Some(team1), Some(team2), "pending").await;
+    let second = insert_bracket_match(&pool, tid, 1, 1, Some(team3), Some(team4), "pending").await;
+    let mgr = manager_without_services(pool.clone());
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("first tick");
+    assert_eq!((run.failed, run.deferred, run.halted), (1, 0, true));
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("second tick");
+    assert_eq!((run.failed, run.deferred, run.halted), (1, 1, true));
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("third tick");
+    assert_eq!((run.failed, run.deferred, run.halted), (0, 2, false));
+
+    let now = turnier_core::now_utc();
+    for match_id in [first, second] {
+        let attempts = turnier_match::lobby_attempts::recent_for_match(
+            &pool,
+            MatchKind::Bracket,
+            match_id,
+            now,
+        )
+        .await
+        .expect("attempts");
+        assert_eq!(attempts.len(), 1);
+    }
+    let notices = turnier_match::lobby_attempts::notices(
+        &turnier_match::lobby_attempts::recent_for_tournament(&pool, tid, now)
+            .await
+            .expect("tournament attempts"),
+        true,
+        now,
+    );
+    assert_eq!(notices.len(), 2);
+    assert!(notices.iter().all(|notice| notice.state == "waiting"));
+}
+
+#[tokio::test]
 async fn auto_lobby_gated_durch_test_turnier() {
     let db = temp_db().await;
     let pool = db.pool().clone();
