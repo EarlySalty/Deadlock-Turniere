@@ -1071,7 +1071,7 @@ async fn record_balance_run(
     run: Option<(i64, i64)>,
     waitlist: &[SignupData],
 ) -> TournamentResult<()> {
-    if let Some((team_count, team_size)) = run.filter(|(_, size)| *size > 1) {
+    if let Some((team_count, team_size)) = run {
         sqlx::query(
             "INSERT INTO turnier.solo_balance_runs (tournament_id, team_count, team_size) \
              VALUES ($1, $2, $3) ON CONFLICT (tournament_id) DO NOTHING",

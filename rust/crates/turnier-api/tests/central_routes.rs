@@ -3720,6 +3720,28 @@ async fn bracket_settings_accept_an_unchanged_explicit_mode() {
 }
 
 #[tokio::test]
+async fn auto_single_match_waitlists_overflow_in_one_player_teams() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_pug(&ctx.pool, "PUG Duell", 1, "auto").await;
+    let (status, finalized) = confirm_finalize(&ctx, &admin, tournament).await;
+    assert_eq!(status, StatusCode::OK, "{finalized}");
+    let waitlist = finalized["waitlist"].as_array().expect("waitlist");
+    assert_eq!(waitlist.len(), 11);
+    let (team_size, count): (i64, i64) = sqlx::query_as(
+        "SELECT r.team_size, count(w.signup_id) FROM turnier.solo_balance_runs r
+         LEFT JOIN turnier.solo_balance_waitlist w USING (tournament_id)
+         WHERE r.tournament_id = $1 GROUP BY r.team_size",
+    )
+    .bind(tournament)
+    .fetch_one(&ctx.pool)
+    .await
+    .expect("recorded balance run and waitlist");
+    assert_eq!((team_size, count), (1, 11));
+    assert_eq!(bracket_match_count(&ctx.pool, tournament).await, 1);
+}
+
+#[tokio::test]
 async fn auto_single_match_confirm_creates_one_match() {
     let ctx = setup().await;
     let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
