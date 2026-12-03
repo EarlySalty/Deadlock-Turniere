@@ -16,13 +16,19 @@ function runFeedback(run: AutoLobbyRun): Feedback {
   if (!run.active) {
     return { kind: 'error', text: 'Keine Lobby erstellt: Auto-Lobby ist für dieses Turnier aus oder es ist ein Testturnier.' }
   }
-  if (run.created === 0 && run.failed === 0) {
+  if (run.created === 0 && run.failed === 0 && run.deferred === 0) {
     return { kind: 'success', text: 'Keine spielbereiten Matches ohne Lobby gefunden.' }
   }
-  const created = `${pluralize(run.created, 'Lobby', 'Lobbys')} erstellt`
-  return run.failed > 0
-    ? { kind: 'error', text: `${created}, ${run.failed} fehlgeschlagen` }
-    : { kind: 'success', text: created }
+  const parts = [
+    `${pluralize(run.created, 'Lobby', 'Lobbys')} erstellt`,
+    run.failed > 0 ? `${run.failed} fehlgeschlagen` : null,
+    run.deferred > 0
+      ? `${run.deferred} nach früheren Fehlschlägen übersprungen, Hinweis steht am Match`
+      : null,
+    run.halted ? 'restliche Matches folgen im nächsten Durchlauf' : null,
+  ].filter((part): part is string => part !== null)
+  const kind = run.failed > 0 || run.deferred > 0 || run.halted ? 'error' : 'success'
+  return { kind, text: parts.join(', ') }
 }
 
 export default function AutoLobbyButton({ tournamentId, enabled }: AutoLobbyButtonProps) {

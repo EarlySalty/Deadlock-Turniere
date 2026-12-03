@@ -11,7 +11,8 @@ use turnier_core::AutoLobbyNotice;
 pub const AUDIT_ACTION: &str = "lobby_create_attempt";
 pub const AUTO_MAX_FAILURES: usize = 3;
 pub const AUTO_RETRY_DELAY_MINUTES: [i64; AUTO_MAX_FAILURES - 1] = [5, 15];
-pub const ATTEMPT_WINDOW_HOURS: i64 = 24;
+pub const MATCH_HISTORY_LIMIT: i64 = 20;
+pub const TOURNAMENT_HISTORY_LIMIT: i64 = 500;
 pub const LATE_LOBBY_MAX_AGE_MINUTES: i64 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,33 +99,34 @@ pub async fn recent_for_match(
     pool: &Pool,
     kind: MatchKind,
     match_id: i64,
-    now: DateTime<Utc>,
 ) -> sqlx::Result<Vec<Attempt>> {
     load(
         pool,
         json!({ "match_kind": kind.as_str(), "match_id": match_id }),
-        now,
+        MATCH_HISTORY_LIMIT,
     )
     .await
 }
 
-pub async fn recent_for_tournament(
-    pool: &Pool,
-    tournament_id: i64,
-    now: DateTime<Utc>,
-) -> sqlx::Result<Vec<Attempt>> {
-    load(pool, json!({ "tournament_id": tournament_id }), now).await
+pub async fn recent_for_tournament(pool: &Pool, tournament_id: i64) -> sqlx::Result<Vec<Attempt>> {
+    load(
+        pool,
+        json!({ "tournament_id": tournament_id }),
+        TOURNAMENT_HISTORY_LIMIT,
+    )
+    .await
 }
 
-async fn load(pool: &Pool, filter: Value, now: DateTime<Utc>) -> sqlx::Result<Vec<Attempt>> {
+async fn load(pool: &Pool, filter: Value, limit: i64) -> sqlx::Result<Vec<Attempt>> {
     let rows = sqlx::query(
         "SELECT details, created_at FROM turnier.audit_log \
-         WHERE action = $1 AND created_at > $2 AND details @> $3 \
-         ORDER BY created_at DESC, id DESC",
+         WHERE action = $1 AND details @> $2 \
+         ORDER BY created_at DESC, id DESC \
+         LIMIT $3",
     )
     .bind(AUDIT_ACTION)
-    .bind(now - Duration::hours(ATTEMPT_WINDOW_HOURS))
     .bind(filter)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -150,6 +152,21 @@ fn parse_attempt(details: &Value, at: DateTime<Utc>) -> Option<Attempt> {
         task_id: details.get("task_id").and_then(Value::as_i64),
         at,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryMode {
+    Off,
+    OneShot,
+    Periodic,
+}
+
+pub fn retry_mode(auto_enabled: bool, is_test: bool, running_league: bool) -> RetryMode {
+    match (auto_enabled && !is_test, running_league) {
+        (false, _) => RetryMode::Off,
+        (true, false) => RetryMode::OneShot,
+        (true, true) => RetryMode::Periodic,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,26 +210,26 @@ pub fn notice(
     kind: MatchKind,
     match_id: i64,
     newest_first: &[Attempt],
-    auto_enabled: bool,
+    retry: RetryMode,
     now: DateTime<Utc>,
 ) -> Option<AutoLobbyNotice> {
-    let latest = newest_first.first()?;
-    if !latest.outcome.is_failure() {
+    let failures = consecutive_failures(newest_first);
+    if failures == 0 {
         return None;
     }
-    let reason = match latest.outcome {
+    let latest_failure = newest_first
+        .iter()
+        .find(|attempt| attempt.outcome.is_failure())?;
+    let reason = match latest_failure.outcome {
         AttemptOutcome::TimedOut => "timeout",
         _ => "rejected",
     };
-    let failures = consecutive_failures(newest_first);
-    let (state, next_attempt_at) = if !auto_enabled {
-        ("failed", None)
-    } else {
-        match auto_decision(newest_first, now) {
-            AutoDecision::Stopped => ("stopped", None),
-            AutoDecision::Wait { until } => ("waiting", Some(until)),
-            AutoDecision::Allowed => ("waiting", Some(now)),
-        }
+    let (state, next_attempt_at) = match (retry, auto_decision(newest_first, now)) {
+        (RetryMode::Off, _) => ("failed", None),
+        (_, AutoDecision::Stopped) => ("stopped", None),
+        (RetryMode::OneShot, _) => ("failed", None),
+        (RetryMode::Periodic, AutoDecision::Wait { until }) => ("waiting", Some(until)),
+        (RetryMode::Periodic, AutoDecision::Allowed) => ("waiting", None),
     };
     Some(AutoLobbyNotice {
         match_kind: kind.as_str(),
@@ -227,7 +244,7 @@ pub fn notice(
 
 pub fn notices(
     newest_first: &[Attempt],
-    auto_enabled: bool,
+    retry: RetryMode,
     now: DateTime<Utc>,
 ) -> Vec<AutoLobbyNotice> {
     let mut keys: Vec<(MatchKind, i64)> = Vec::new();
@@ -244,7 +261,7 @@ pub fn notices(
                 .filter(|attempt| attempt.kind == kind && attempt.match_id == match_id)
                 .cloned()
                 .collect();
-            notice(kind, match_id, &history, auto_enabled, now)
+            notice(kind, match_id, &history, retry, now)
         })
         .collect()
 }
@@ -310,6 +327,31 @@ mod tests {
             attempt(AttemptOutcome::TimedOut, 0),
         ];
         assert_eq!(consecutive_failures(&history), 1);
+        let notice = notice(MatchKind::Group, 7, &history, RetryMode::Periodic, at(11))
+            .expect("open failure streak stays visible");
+        assert_eq!(notice.reason, "timeout");
+    }
+
+    #[test]
+    fn stop_does_not_expire_with_age() {
+        let history = [
+            attempt(AttemptOutcome::Failed, 30),
+            attempt(AttemptOutcome::Failed, 20),
+            attempt(AttemptOutcome::Failed, 0),
+        ];
+        assert_eq!(
+            auto_decision(&history, at(60 * 24 * 30)),
+            AutoDecision::Stopped
+        );
+    }
+
+    #[test]
+    fn one_shot_tournaments_never_promise_an_automatic_retry() {
+        let history = [attempt(AttemptOutcome::Failed, 0)];
+        let notice =
+            notice(MatchKind::Bracket, 7, &history, RetryMode::OneShot, at(1)).expect("notice");
+        assert_eq!(notice.state, "failed");
+        assert_eq!(notice.next_attempt_at, None);
     }
 
     #[test]
@@ -319,18 +361,20 @@ mod tests {
             attempt(AttemptOutcome::Failed, 20),
             attempt(AttemptOutcome::Failed, 0),
         ];
-        let notice_stopped = notice(MatchKind::Group, 7, &stopped, true, at(31)).expect("notice");
+        let notice_stopped =
+            notice(MatchKind::Group, 7, &stopped, RetryMode::Periodic, at(31)).expect("notice");
         assert_eq!(notice_stopped.state, "stopped");
         assert_eq!(notice_stopped.failures, 3);
 
         let waiting = [attempt(AttemptOutcome::TimedOut, 0)];
-        let notice_waiting = notice(MatchKind::Group, 7, &waiting, true, at(1)).expect("notice");
+        let notice_waiting =
+            notice(MatchKind::Group, 7, &waiting, RetryMode::Periodic, at(1)).expect("notice");
         assert_eq!(notice_waiting.state, "waiting");
         assert_eq!(notice_waiting.reason, "timeout");
         assert_eq!(notice_waiting.next_attempt_at, Some(at(5)));
 
         assert_eq!(
-            notice(MatchKind::Group, 7, &waiting, false, at(1))
+            notice(MatchKind::Group, 7, &waiting, RetryMode::Off, at(1))
                 .expect("notice")
                 .state,
             "failed"
@@ -339,7 +383,7 @@ mod tests {
             MatchKind::Group,
             7,
             &[attempt(AttemptOutcome::Created, 0)],
-            true,
+            RetryMode::Periodic,
             at(1)
         )
         .is_none());

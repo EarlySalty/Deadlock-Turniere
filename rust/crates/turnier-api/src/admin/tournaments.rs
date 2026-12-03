@@ -93,15 +93,16 @@ async fn get_tournament(
     let names = crate::public::helpers::participant_names(&state.pool, tournament_id).await?;
     let guest_ids = guest_participant_ids(&teams, &signups);
     let checked_in_ids = load_checked_in_ids(&state.pool, tournament_id).await?;
-    let now = turnier_core::now_utc();
     let attempts =
-        turnier_match::lobby_attempts::recent_for_tournament(&state.pool, tournament_id, now)
-            .await?;
-    let auto_lobby_notices = turnier_match::lobby_attempts::notices(
-        &attempts,
-        tournament.auto_lobby_enabled && !tournament.is_test,
-        now,
+        turnier_match::lobby_attempts::recent_for_tournament(&state.pool, tournament_id).await?;
+    let retry = turnier_match::lobby_attempts::retry_mode(
+        tournament.auto_lobby_enabled,
+        tournament.is_test,
+        tournament.tournament_mode == TournamentMode::League
+            && tournament.status == TournamentStatus::GroupPhase,
     );
+    let auto_lobby_notices =
+        turnier_match::lobby_attempts::notices(&attempts, retry, turnier_core::now_utc());
     Ok(Json(TournamentDetail {
         qualifiers_per_group: crate::public::helpers::qualifiers_per_group(
             tournament.tournament_mode,

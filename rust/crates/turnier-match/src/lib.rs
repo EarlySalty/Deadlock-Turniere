@@ -35,6 +35,7 @@ pub mod kind;
 pub mod league;
 pub mod lobby;
 pub mod lobby_attempts;
+mod lobby_lock;
 pub mod modes;
 pub mod presets;
 pub mod repo;

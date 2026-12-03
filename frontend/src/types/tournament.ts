@@ -694,6 +694,8 @@ export interface AutoLobbyRun {
   active: boolean
   created: number
   failed: number
+  deferred: number
+  halted: boolean
 }
 
 export interface DraftState {

@@ -10,7 +10,7 @@ interface AutoLobbyNoticeProps {
 function reasonText(notice: Notice): string {
   return notice.reason === 'timeout'
     ? 'Steam hat nicht rechtzeitig geantwortet.'
-    : 'Steam hat die Lobby abgelehnt.'
+    : 'Steam hat die Lobby nicht erstellt.'
 }
 
 function clockTime(value: string | null): string | null {
@@ -22,14 +22,16 @@ function clockTime(value: string | null): string | null {
 
 function stateText(notice: Notice): string {
   if (notice.state === 'stopped') {
-    return `Die automatische Lobby ist ${notice.failures}-mal fehlgeschlagen und pausiert. Bitte die Lobby von Hand erstellen.`
+    return `Die automatische Lobby ist ${notice.failures}-mal in Folge fehlgeschlagen und bleibt aus. Bitte die Lobby von Hand erstellen.`
   }
   if (notice.state === 'waiting') {
     const time = clockTime(notice.next_attempt_at)
     const attempt = `Versuch ${notice.failures} von ${notice.max_failures} fehlgeschlagen.`
-    return time ? `${attempt} Nächster automatischer Versuch ab ${time} Uhr.` : attempt
+    return time
+      ? `${attempt} Nächster automatischer Versuch ab ${time} Uhr.`
+      : `${attempt} Nächster automatischer Versuch im nächsten Durchlauf.`
   }
-  return 'Die letzte Lobby-Erstellung ist fehlgeschlagen.'
+  return 'Bitte die Lobby von Hand erstellen.'
 }
 
 export default function AutoLobbyNotice({ notices, kind, matchId }: AutoLobbyNoticeProps) {

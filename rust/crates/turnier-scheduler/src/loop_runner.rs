@@ -95,13 +95,13 @@ impl Scheduler {
         for tournament_id in running_league_ids_with_auto_lobby(&self.pool).await? {
             match self
                 .matchmgr
-                .schedule_auto_lobbies_for_tournament(tournament_id)
+                .schedule_due_league_lobbies(tournament_id)
                 .await
             {
                 Ok(run) if run.halted => {
                     tracing::warn!(
                         tournament_id,
-                        "Steam hat eine Lobby abgelehnt, weitere Lobbys warten bis zum nächsten Durchlauf"
+                        "Lobby-Erstellung gescheitert, weitere Lobbys warten bis zum nächsten Durchlauf"
                     );
                     break;
                 }
