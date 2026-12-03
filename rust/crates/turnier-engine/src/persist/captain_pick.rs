@@ -78,6 +78,8 @@ pub struct PickRecord {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PickPlayerName {
+    #[serde(skip)]
+    pub signup_id: i64,
     pub discord_id: String,
     pub display_name: String,
     pub rank_label: Option<String>,
@@ -319,8 +321,8 @@ async fn view_in_conn(
             .bind(&session.team_order)
             .fetch_all(&mut *conn)
             .await?;
-    let names: Vec<(i64, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT p.discord_id, s.discord_name, s.rank FROM turnier.captain_pick_pool p \
+    let names: Vec<PickNameRow> = sqlx::query_as(
+        "SELECT p.signup_id, p.discord_id, s.discord_name, s.rank FROM turnier.captain_pick_pool p \
          JOIN turnier.tournament_signups s ON s.id = p.signup_id \
          WHERE p.tournament_id = $1 ORDER BY p.signup_order, p.discord_id",
     )
@@ -330,15 +332,18 @@ async fn view_in_conn(
     Ok(Some(build_view(&session, &rows, &teams, &names)))
 }
 
+type PickNameRow = (i64, i64, Option<String>, Option<String>);
+
 fn build_view(
     session: &SessionRow,
     rows: &[PoolRow],
     teams: &[(i64, String, i64)],
-    names: &[(i64, Option<String>, Option<String>)],
+    names: &[PickNameRow],
 ) -> CaptainPickView {
     let players: Vec<PickPlayerName> = names
         .iter()
-        .map(|(id, name, rank)| PickPlayerName {
+        .map(|(signup_id, id, name, rank)| PickPlayerName {
+            signup_id: *signup_id,
             discord_id: discord_id_to_string(*id),
             display_name: display_name(*id, name.as_deref()),
             rank_label: rank.clone(),

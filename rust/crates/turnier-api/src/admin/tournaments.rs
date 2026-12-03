@@ -364,9 +364,23 @@ impl PugSettingsPatch {
     ) -> WebResult<Vec<PugUpdate>> {
         let mut out: Vec<PugUpdate> = Vec::new();
         let invite_mode = body.invite_mode.unwrap_or(self.invite_mode);
-        let formation_changes = body
-            .team_formation
-            .is_some_and(|value| value != self.team_formation);
+        let formation = match body.team_formation {
+            Some(value) => {
+                value
+                    .check_invite_mode(invite_mode)
+                    .map_err(WebError::bad_request)?;
+                Some(value)
+            }
+            None if invite_mode != self.invite_mode
+                && self.team_formation.check_invite_mode(invite_mode).is_err() =>
+            {
+                Some(turnier_core::tournament::default_team_formation(
+                    invite_mode,
+                ))
+            }
+            None => None,
+        };
+        let formation_changes = formation.is_some_and(|value| value != self.team_formation);
         let format_changes = body
             .match_format
             .is_some_and(|value| value != self.match_format);
@@ -380,18 +394,6 @@ impl PugSettingsPatch {
                 "Teambildung und Spielformat lassen sich nur vor dem Check-in ändern.",
             ));
         }
-        let formation = match body.team_formation {
-            Some(value) => {
-                value
-                    .check_invite_mode(invite_mode)
-                    .map_err(WebError::bad_request)?;
-                Some(value)
-            }
-            None if self.team_formation.check_invite_mode(invite_mode).is_err() => Some(
-                turnier_core::tournament::default_team_formation(invite_mode),
-            ),
-            None => None,
-        };
         turnier_core::tournament::check_captain_team_size(
             formation.unwrap_or(self.team_formation),
             body.team_size.unwrap_or(self.team_size),
@@ -438,7 +440,7 @@ fn single_match_layout(
         ));
     }
     let already = |column: &str| pending.iter().any(|(name, _)| *name == column);
-    let mut out: Vec<PugUpdate> = Vec::new();
+    let mut out: Vec<PugUpdate> = vec![("final_series_format", Value::Null, PatchBind::I64(None))];
     if !already("tournament_mode") {
         let mode = serde_value_str(&TournamentMode::BracketOnly);
         out.push(("tournament_mode", json!(mode), PatchBind::Text(Some(mode))));
@@ -474,7 +476,19 @@ async fn update_tournament(
     let mut tx = state.pool.begin().await?;
     turnier_scheduler::acquire_tournament_schedule_lock(&mut tx).await?;
     let existing = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
-    if body.team_size.is_some() || body.invite_mode.is_some() || body.bench_slots.is_some() {
+    let pug_settings = PugSettingsPatch::from_row(&existing)?;
+    let previous_bench_slots: i64 = existing.try_get("bench_slots")?;
+    let bench_changes = body
+        .bench_slots
+        .is_some_and(|slots| slots != previous_bench_slots);
+    if body
+        .team_size
+        .is_some_and(|size| size != pug_settings.team_size)
+        || body
+            .invite_mode
+            .is_some_and(|mode| mode != pug_settings.invite_mode)
+        || bench_changes
+    {
         turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     }
     let current_status: TournamentStatus = existing.try_get("status")?;
@@ -512,7 +526,9 @@ async fn update_tournament(
         push_typed!("team_size", json!(v), PatchBind::I64(Some(v)));
     }
     if let Some(v) = body.bench_slots {
-        ensure_bench_fits(&mut tx, tournament_id, v).await?;
+        if bench_changes {
+            ensure_bench_fits(&mut tx, tournament_id, v).await?;
+        }
         push_typed!("bench_slots", json!(v), PatchBind::I64(Some(v)));
     }
     if let Some(v) = body.bracket_format {
@@ -522,10 +538,14 @@ async fn update_tournament(
     if let Some(v) = body.series_format {
         push_typed!("series_format", json!(v), PatchBind::I64(Some(v)));
     }
-    match &body.final_series_format {
-        Patch::Missing => {}
-        Patch::Null => push_typed!("final_series_format", Value::Null, PatchBind::I64(None)),
-        Patch::Value(v) => push_typed!("final_series_format", json!(v), PatchBind::I64(Some(*v))),
+    if body.match_format.unwrap_or(pug_settings.match_format) != MatchFormat::SingleMatch {
+        match &body.final_series_format {
+            Patch::Missing => {}
+            Patch::Null => push_typed!("final_series_format", Value::Null, PatchBind::I64(None)),
+            Patch::Value(v) => {
+                push_typed!("final_series_format", json!(v), PatchBind::I64(Some(*v)))
+            }
+        }
     }
     match &body.registration_start {
         Patch::Missing => {}
@@ -711,7 +731,6 @@ async fn update_tournament(
         ),
     }
 
-    let pug_settings = PugSettingsPatch::from_row(&existing)?;
     for (column, change, bind) in pug_settings.updates(&body, current_status, &updates)? {
         changes.insert(column.to_string(), change);
         updates.push((column, bind));

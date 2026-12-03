@@ -472,10 +472,16 @@ export default function CheckinManager({
 
             {preview.created_teams.length > 0 && (
               <div className="mt-5 space-y-3">
-                <h4 className="text-base font-semibold text-foreground">Automatisch gebildete Teams</h4>
+                <h4 className="text-base font-semibold text-foreground">
+                  {formation === 'captain_pick' ? 'Captains für die Teamwahl' : 'Automatisch gebildete Teams'}
+                </h4>
                 {formation === 'auto' ? (
                   <p className="text-sm text-muted">
                     Der Bot verteilt die Eingecheckten nach Rang auf ausgeglichene Teams. Im Team-Builder kannst du danach noch tauschen.
+                  </p>
+                ) : formation === 'captain_pick' ? (
+                  <p className="text-sm text-muted">
+                    Nach dem Start wählen diese Captains abwechselnd aus den eingecheckten Spielern.
                   </p>
                 ) : (
                   <p className="text-sm text-amber-200">

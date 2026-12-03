@@ -46,8 +46,8 @@ function useRefreshOnFinish(tournamentId: number, state: CaptainPickSession['sta
   }, [qc, state, tournamentId])
 }
 
-function nameOf(names: PlayerNames, discordId: string): string {
-  return names.get(discordId)?.display_name?.trim() || 'Spieler'
+function nameOf(names: PlayerNames, playerKey: string | null): string {
+  return (playerKey ? names.get(playerKey)?.display_name?.trim() : undefined) || 'Spieler'
 }
 
 function errorText(error: unknown): string {
@@ -59,7 +59,7 @@ function turnSentence(session: CaptainPickSession, names: PlayerNames, myTurn: b
   if (session.state === 'completed') return 'Alle Picks sind gemacht, die Teams stehen.'
   if (myTurn) return `Pick ${session.turn_index + 1} von ${session.total_turns}: Du bist dran.`
   const team = session.teams.find((entry) => entry.team_id === session.team_on_turn)
-  const captain = team ? nameOf(names, team.captain_id) : 'Ein Captain'
+  const captain = team ? nameOf(names, team.captain_key) : 'Ein Captain'
   return `Pick ${session.turn_index + 1} von ${session.total_turns}: ${captain} wählt für ${team?.name ?? 'das eigene Team'}.`
 }
 
@@ -78,7 +78,7 @@ export default function CaptainPickBoard({ tournamentId, enabled = true, view, r
   const viewer = data?.viewer ?? null
   const myTurn = active && !readOnly && viewer?.my_turn === true
   const remaining = active ? secondsLeft(session.deadline, now) : null
-  const timeoutPicks = new Set(session.picks.filter((entry) => entry.source === 'timeout').map((entry) => entry.discord_id))
+  const timeoutPicks = new Set(session.picks.filter((entry) => entry.source === 'timeout').map((entry) => entry.player_key))
 
   const choose = (playerId: string) => {
     pick.mutate({ playerId, turnIndex: session.turn_index })
@@ -112,7 +112,7 @@ export default function CaptainPickBoard({ tournamentId, enabled = true, view, r
       <div className="grid gap-3 sm:grid-cols-2">
         {session.teams.map((team) => {
           const onTurn = active && team.team_id === session.team_on_turn
-          const players = team.members.filter((id) => id !== team.captain_id)
+          const players = team.members.filter((id) => id !== team.captain_key)
           return (
             <section
               key={team.team_id}
@@ -123,7 +123,7 @@ export default function CaptainPickBoard({ tournamentId, enabled = true, view, r
               <ul className="mt-2 space-y-0.5 text-sm text-foreground">
                 <li className="flex items-center gap-1.5">
                   <Crown size={14} className="text-primary" aria-hidden="true" />
-                  {nameOf(names, team.captain_id)}
+                  {nameOf(names, team.captain_key)}
                   <span className="text-xs text-primary">Captain</span>
                 </li>
                 {players.map((id) => (
@@ -147,7 +147,7 @@ export default function CaptainPickBoard({ tournamentId, enabled = true, view, r
             {session.pool.map((player) => {
               const name = player.display_name?.trim() || 'Spieler'
               return (
-                <li key={player.discord_id} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+                <li key={player.player_key} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
                   <span className="min-w-0">
                     <span className="block truncate text-sm text-foreground">{name}</span>
                     <span className="block text-xs text-muted">{player.rank_label ?? 'Ohne Rang'}</span>
@@ -158,7 +158,7 @@ export default function CaptainPickBoard({ tournamentId, enabled = true, view, r
                       size="sm"
                       disabled={pick.isPending}
                       aria-label={`${name} wählen`}
-                      onClick={() => choose(player.discord_id)}
+                      onClick={() => choose(player.player_key)}
                     >
                       Wählen
                     </Button>

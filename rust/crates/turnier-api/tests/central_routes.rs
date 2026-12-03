@@ -1732,6 +1732,22 @@ async fn auto_formation_balances_checked_in_players_and_waitlists_overflow() {
     assert_eq!(waitlisted.len(), 1);
     assert_eq!(json!(waitlisted[0]), waiting);
 
+    for formation in ["auto", "captain_pick"] {
+        let next = seed_pug(&ctx.pool, formation, 6, formation).await;
+        let (status, preview) = send_json(
+            &ctx.app,
+            Some(&admin),
+            Method::POST,
+            &format!("/api/admin/tournaments/{next}/finalize-checkin"),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        let waitlist = preview["waitlist"].as_array().expect("next waitlist");
+        assert_eq!(waitlist.len(), 1);
+        assert_ne!(waitlist[0]["discord_id"], waiting);
+    }
+
     let short = seed_tournament(&ctx.pool, "PUG Zu klein", "checkin", 6).await;
     sqlx::query(
         "UPDATE turnier.tournaments SET invite_mode = 'solo_only', team_formation = 'auto' WHERE id = $1",
@@ -3652,6 +3668,35 @@ async fn confirm_finalize(ctx: &TestApp, admin: &str, tournament_id: i64) -> (St
 }
 
 #[tokio::test]
+async fn pug_settings_preserve_legacy_formation_and_clear_an_inactive_final_override() {
+    let ctx = setup().await;
+    let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
+    let tournament = seed_pug(&ctx.pool, "PUG Altbestand", 6, "players").await;
+    sqlx::query("UPDATE turnier.tournaments SET final_series_format = 3 WHERE id = $1")
+        .bind(tournament)
+        .execute(&ctx.pool)
+        .await
+        .expect("legacy final-format override");
+    let (status, edited) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &format!("/api/admin/tournaments/{tournament}"),
+        Some(json!({
+            "name": "PUG mit neuem Namen",
+            "invite_mode": "solo_only",
+            "series_format": 1,
+            "final_series_format": 3,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["team_formation"], json!("players"));
+    assert_eq!(edited["series_format"], json!(1));
+    assert!(edited["final_series_format"].is_null(), "{edited}");
+}
+
+#[tokio::test]
 async fn auto_single_match_confirm_creates_one_match() {
     let ctx = setup().await;
     let admin = session(&ctx.pool, ADMIN_ID, "Admin", &["admin-role", "mod-role"]).await;
@@ -3722,27 +3767,31 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     assert_eq!(pick["picks"].as_array().map(Vec::len), Some(0));
     let rank_sum = |index: usize| pick["teams"][index]["rank_sum"].as_f64().expect("rank sum");
     assert!(rank_sum(0) >= rank_sum(1), "{pick}");
-    let higher_id = pick["teams"][0]["captain_id"]
-        .as_str()
-        .expect("captain")
-        .to_string();
-    let lower_id = pick["teams"][1]["captain_id"]
-        .as_str()
-        .expect("captain")
-        .to_string();
+    let private = turnier_engine::captain_pick_view(&ctx.pool, tournament)
+        .await
+        .expect("internal pick state")
+        .expect("active draft");
+    let public = view.to_string();
+    for player in &private.players {
+        assert!(!public.contains(&player.discord_id), "{public}");
+    }
+    assert!(!public.contains("discord_id"), "{public}");
+    assert!(view["viewer"].is_null());
+    let higher_id = &private.teams[0].captain_id;
+    let lower_id = &private.teams[1].captain_id;
     let on_turn = pick["team_on_turn"].clone();
     assert_eq!(on_turn, pick["teams"][1]["team_id"]);
-    let first = pick["pool"][0]["discord_id"]
+    let first = pick["pool"][0]["player_key"]
         .as_str()
         .expect("pool id")
         .to_string();
-    let second = pick["pool"][1]["discord_id"]
+    let second = pick["pool"][1]["player_key"]
         .as_str()
         .expect("pool id")
         .to_string();
 
-    let lower = session(&ctx.pool, &lower_id, "Captain Unten", &[]).await;
-    let higher = session(&ctx.pool, &higher_id, "Captain Oben", &[]).await;
+    let lower = session(&ctx.pool, lower_id, "Captain Unten", &[]).await;
+    let higher = session(&ctx.pool, higher_id, "Captain Oben", &[]).await;
 
     let (status, body) = send_json(
         &ctx.app,
@@ -3753,6 +3802,29 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let settings_path = format!("/api/admin/tournaments/{tournament}");
+    let (status, edited) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &settings_path,
+        Some(json!({
+            "team_size": 2, "bench_slots": 0, "invite_mode": "solo_only",
+            "description": "Aktualisierte Spielregeln",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["description"], json!("Aktualisierte Spielregeln"));
+    let (status, locked) = send_json(
+        &ctx.app,
+        Some(&admin),
+        Method::PUT,
+        &settings_path,
+        Some(json!({"team_size": 3})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{locked}");
     let team_id = on_turn.as_i64().expect("team id");
     let (status, body) = send_json(
         &ctx.app,
@@ -3769,7 +3841,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&higher),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": first, "turn_index": 0})),
+        Some(json!({"player_key": first, "turn_index": 0})),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -3779,7 +3851,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&lower),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": first, "turn_index": 1})),
+        Some(json!({"player_key": first, "turn_index": 1})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -3789,13 +3861,18 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&lower),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": first, "turn_index": 0})),
+        Some(json!({"player_key": first, "turn_index": 0})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{picked}");
     assert_eq!(picked["captain_pick"]["turn_index"], json!(1));
     assert_eq!(picked["viewer"]["is_captain"], json!(true));
     assert_eq!(picked["viewer"]["my_turn"], json!(false));
+    assert!(!picked.to_string().contains(lower_id), "{picked}");
+    assert_eq!(
+        picked["captain_pick"]["picks"][0]["player_key"],
+        json!(first)
+    );
     assert_eq!(
         picked["captain_pick"]["picks"][0]["source"],
         json!("captain")
@@ -3806,7 +3883,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&lower),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": first, "turn_index": 0})),
+        Some(json!({"player_key": first, "turn_index": 0})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{replay}");
@@ -3817,7 +3894,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&lower),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": second, "turn_index": 0})),
+        Some(json!({"player_key": second, "turn_index": 0})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -3892,7 +3969,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
     assert!(pick["team_on_turn"].is_null());
     assert_eq!(pick["pool"].as_array().map(Vec::len), Some(0));
     assert_eq!(pick["picks"][1]["source"], json!("timeout"));
-    assert_eq!(pick["picks"][1]["discord_id"], json!(second));
+    assert_eq!(pick["picks"][1]["player_key"], json!(second));
     assert!(pick["teams"]
         .as_array()
         .expect("teams")
@@ -3915,7 +3992,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&lower),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": second, "turn_index": 1})),
+        Some(json!({"player_key": second, "turn_index": 1})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -3924,7 +4001,7 @@ async fn captain_pick_runs_turns_guards_rosters_and_completes() {
         Some(&higher),
         Method::POST,
         &pick_path,
-        Some(json!({"player_id": second, "turn_index": 2})),
+        Some(json!({"player_key": second, "turn_index": 2})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

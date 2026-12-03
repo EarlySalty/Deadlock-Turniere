@@ -47,8 +47,8 @@ test('Countdown und Restzeit', () => {
 })
 
 test('Namen aus dem Pool bleiben bekannt, nachdem der Spieler gewählt wurde', () => {
-  const pool = { discord_id: '1', display_name: 'Anna', rank_label: 'Oracle' }
+  const pool = { player_key: '1', display_name: 'Anna', rank_label: 'Oracle' }
   const first = mergePlayerNames(new Map(), { captain_pick: { pool: [pool] } })
-  const second = mergePlayerNames(first, { captain_pick: { pool: [] }, players: [{ discord_id: '1', display_name: null, rank_label: null }] })
+  const second = mergePlayerNames(first, { captain_pick: { pool: [] }, players: [{ player_key: '1', display_name: null, rank_label: null }] })
   assert.equal(second.get('1').display_name, 'Anna')
 })

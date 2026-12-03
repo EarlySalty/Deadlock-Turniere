@@ -139,7 +139,7 @@ export function presetCreateValues(preset: QuickPreset): CreateFormValues {
     gameRules: {
       ...base.gameRules,
       gameMode: preset.tournament_game_mode,
-      preset: preset.lobby_settings_preset !== 'custom' && preset.lobby_settings_preset in PRESET_LABELS ? preset.lobby_settings_preset : 'standard',
+      preset: preset.lobby_settings_preset !== 'custom' && Object.hasOwn(PRESET_LABELS, preset.lobby_settings_preset) ? preset.lobby_settings_preset : 'standard',
       autoLobby: preset.auto_lobby_enabled,
       matchObjective: preset.match_objective,
     },

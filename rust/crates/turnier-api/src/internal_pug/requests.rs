@@ -393,7 +393,11 @@ async fn open_tournament(
     .bind(&preset.reminder_offsets)
     .bind(&preset.rules)
     .bind(preset.series_format)
-    .bind(preset.final_series_format)
+    .bind(if preset.match_format == MatchFormat::SingleMatch {
+        None
+    } else {
+        preset.final_series_format
+    })
     .bind(&preset.match_objective)
     .bind(&preset.start_reminder_offsets)
     .bind(lobby_settings(&preset)?)

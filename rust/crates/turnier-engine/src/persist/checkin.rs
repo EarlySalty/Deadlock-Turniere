@@ -798,22 +798,51 @@ fn snapshot_token_for_formation(base: String, fill_from_solos: bool) -> String {
     hasher.finalize_hex()
 }
 
+pub async fn previous_waitlist_priority(
+    conn: &mut sqlx::PgConnection,
+    tournament_id: i64,
+    is_test: bool,
+) -> sqlx::Result<HashSet<i64>> {
+    let ids = sqlx::query_scalar(
+        "WITH previous AS ( \
+            SELECT r.tournament_id FROM turnier.solo_balance_runs r \
+            JOIN turnier.tournaments t ON t.id = r.tournament_id \
+            WHERE r.tournament_id != $1 AND t.is_test = $2 \
+            ORDER BY r.balanced_at DESC, r.tournament_id DESC LIMIT 1 \
+         ) \
+         SELECT w.discord_id FROM turnier.solo_balance_waitlist w \
+         JOIN previous p ON p.tournament_id = w.tournament_id \
+         JOIN turnier.tournament_signups old ON old.id = w.signup_id \
+         WHERE old.team_id IS NULL AND NOT EXISTS ( \
+            SELECT 1 FROM turnier.team_members tm JOIN turnier.teams t ON t.id = tm.team_id \
+            WHERE t.tournament_id = w.tournament_id AND tm.discord_id = w.discord_id \
+         )",
+    )
+    .bind(tournament_id)
+    .bind(is_test)
+    .fetch_all(conn)
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
 fn snapshot_token_for_scores(
     base: String,
     formation: TeamFormation,
     match_format: MatchFormat,
     pool: &[SignupData],
     rank_scores: &HashMap<i64, i64>,
+    priority: &HashSet<i64>,
 ) -> String {
     if !uses_rank_scores(formation) {
         return base;
     }
-    let mut scores: Vec<(i64, Option<i64>)> = pool
+    let mut scores: Vec<(i64, Option<i64>, bool)> = pool
         .iter()
         .map(|signup| {
             (
                 signup.discord_id,
                 rank_scores.get(&signup.discord_id).copied(),
+                priority.contains(&signup.discord_id),
             )
         })
         .collect();
@@ -870,6 +899,7 @@ fn balance_pool(
     pool: Vec<SignupData>,
     signup_iter_order: &[i64],
     rank_scores: &HashMap<i64, i64>,
+    priority: &HashSet<i64>,
     team_count: usize,
     team_size: usize,
 ) -> TournamentResult<BalancedPool> {
@@ -883,7 +913,7 @@ fn balance_pool(
         .map(|signup| crate::balance::BalancePlayer {
             id: signup.discord_id,
             score: rank_scores.get(&signup.discord_id).copied(),
-            priority: false,
+            priority: priority.contains(&signup.discord_id),
             signup_order: signup_rank
                 .get(&signup.discord_id)
                 .copied()
@@ -937,6 +967,7 @@ fn captain_draft(
     pool: Vec<SignupData>,
     signup_iter_order: &[i64],
     rank_scores: &HashMap<i64, i64>,
+    priority: &HashSet<i64>,
     team_count: usize,
     team_size: usize,
 ) -> TournamentResult<CaptainDraft> {
@@ -946,7 +977,7 @@ fn captain_draft(
         .map(|signup| crate::balance::BalancePlayer {
             id: signup.discord_id,
             score: rank_scores.get(&signup.discord_id).copied(),
-            priority: false,
+            priority: priority.contains(&signup.discord_id),
             signup_order: signup_rank
                 .get(&signup.discord_id)
                 .copied()
@@ -1122,6 +1153,7 @@ fn formation_team_size(team_size: i64) -> TournamentResult<usize> {
 #[derive(sqlx::FromRow)]
 struct TournamentRow {
     status: TournamentStatus,
+    is_test: bool,
     team_size: i64,
     tournament_mode: TournamentMode,
     tournament_mode_auto: bool,
@@ -1386,12 +1418,18 @@ pub async fn finalize_checkin(
         );
         ka.cmp(&kb)
     });
+    let priority = if balance_by_rank || captain_start {
+        previous_waitlist_priority(&mut tx, tournament_id, tournament.is_test).await?
+    } else {
+        HashSet::new()
+    };
     let snapshot_token = snapshot_token_for_scores(
         snapshot_token,
         team_formation,
         tournament.match_format,
         &pool_entries,
         &params.rank_scores,
+        &priority,
     );
     if params.confirm && !completing_pick {
         match params.expected_snapshot_token {
@@ -1432,6 +1470,7 @@ pub async fn finalize_checkin(
                 std::mem::take(&mut pool_entries),
                 &signup_iter_order,
                 &params.rank_scores,
+                &priority,
                 team_count,
                 size,
             )?;
@@ -1486,6 +1525,7 @@ pub async fn finalize_checkin(
             std::mem::take(&mut pool_entries),
             &signup_iter_order,
             &params.rank_scores,
+            &priority,
             team_count,
             size,
         )?;

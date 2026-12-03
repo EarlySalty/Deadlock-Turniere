@@ -535,7 +535,7 @@ export interface QuickPreset {
 }
 
 export interface CaptainPickPlayer {
-  discord_id: string
+  player_key: string
   display_name: string | null
   rank_label: string | null
   score?: number | null
@@ -544,7 +544,7 @@ export interface CaptainPickPlayer {
 export interface CaptainPickTeam {
   team_id: number
   name: string
-  captain_id: string
+  captain_key: string | null
   members: string[]
   rank_sum: number | null
 }
@@ -552,7 +552,7 @@ export interface CaptainPickTeam {
 export interface CaptainPickEntry {
   turn_index: number
   team_id: number
-  discord_id: string
+  player_key: string
   source: 'captain' | 'timeout'
 }
 
@@ -569,7 +569,6 @@ export interface CaptainPickSession {
 }
 
 export interface CaptainPickViewer {
-  discord_id: string
   is_captain: boolean
   team_id: number | null
   my_turn: boolean

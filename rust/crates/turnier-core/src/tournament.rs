@@ -179,12 +179,13 @@ impl TournamentCreate {
         formation.check_invite_mode(self.invite_mode)?;
         check_captain_team_size(formation, self.team_size)?;
         self.team_formation = Some(formation);
+        if let Some(f) = self.final_series_format {
+            check_final_series_format(f)?;
+        }
         if self.match_format == MatchFormat::SingleMatch {
             self.bracket_format = BracketFormat::SingleElimination;
             self.force_tournament_mode = Some(TournamentMode::BracketOnly);
-        }
-        if let Some(f) = self.final_series_format {
-            check_final_series_format(f)?;
+            self.final_series_format = None;
         }
         self.reminder_offsets = clean_offsets(&self.reminder_offsets, &default_reminder_offsets());
         self.start_reminder_offsets = clean_offsets(

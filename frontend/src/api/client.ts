@@ -311,10 +311,10 @@ export const fetchQuickPresets = () =>
 export const fetchCaptainPick = (tournamentId: number) =>
   request<CaptainPickView>(`/tournaments/${tournamentId}/captain-pick`)
 
-export const submitCaptainPick = (tournamentId: number, playerId: string, turnIndex: number) =>
+export const submitCaptainPick = (tournamentId: number, playerKey: string, turnIndex: number) =>
   request<CaptainPickView>(`/tournaments/${tournamentId}/captain-pick/picks`, {
     method: 'POST',
-    body: JSON.stringify({ player_id: playerId, turn_index: turnIndex }),
+    body: JSON.stringify({ player_key: playerKey, turn_index: turnIndex }),
   })
 
 export const fetchPresets = () =>

@@ -79,7 +79,7 @@ export function initialEditState(tournament: Tournament): EditState {
 
 function singleMatchClamp(payload: TournamentUpdate, singleMatch: boolean): TournamentUpdate {
   if (!singleMatch) return payload
-  const next: TournamentUpdate = { ...payload, bracket_format: 'single_elimination' }
+  const next: TournamentUpdate = { ...payload, bracket_format: 'single_elimination', final_series_format: null }
   if (next.force_tournament_mode !== undefined && next.force_tournament_mode !== 'bracket_only') delete next.force_tournament_mode
   return next
 }

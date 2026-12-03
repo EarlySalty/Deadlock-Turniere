@@ -142,7 +142,8 @@ pub async fn record_game_result(
         .count() as i64;
 
     let fmt_row = sqlx::query(
-        "SELECT t.series_format AS series_format, t.final_series_format AS final_series_format, \
+        "SELECT t.series_format AS series_format, \
+                CASE WHEN t.match_format = 'single_match' THEN NULL ELSE t.final_series_format END AS final_series_format, \
                 bm.bracket_type AS bracket_type, bm.round AS round, \
                 (SELECT MAX(round) FROM turnier.bracket_matches \
                  WHERE tournament_id = t.id AND bracket_type = 'winners') AS max_winners_round, \

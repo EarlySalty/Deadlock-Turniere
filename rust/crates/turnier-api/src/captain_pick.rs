@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -163,21 +163,98 @@ fn viewer_json(view: &CaptainPickView, viewer: Option<&str>) -> Value {
         && captain_team.is_some()
         && captain_team == view.team_on_turn;
     json!({
-        "discord_id": viewer,
         "is_captain": captain_team.is_some(),
         "team_id": team_id,
         "my_turn": my_turn,
     })
 }
 
-pub(crate) fn captain_pick_body(view: Option<&CaptainPickView>, viewer: Option<&str>) -> Value {
+fn captain_pick_body(view: Option<&CaptainPickView>, viewer: Option<&str>) -> Value {
     let Some(view) = view else {
         return json!({ "captain_pick": Value::Null, "viewer": Value::Null, "players": [] });
     };
+    let keys: HashMap<&str, String> = view
+        .players
+        .iter()
+        .map(|player| (player.discord_id.as_str(), player.signup_id.to_string()))
+        .collect();
+    let public_name = |name: &str, discord_id: &str| {
+        if name == discord_id {
+            "Unbekannt".to_string()
+        } else {
+            name.to_string()
+        }
+    };
+    let players: Vec<_> = view
+        .players
+        .iter()
+        .map(|player| {
+            json!({
+                "player_key": player.signup_id.to_string(),
+                "display_name": public_name(&player.display_name, &player.discord_id),
+                "rank_label": player.rank_label,
+            })
+        })
+        .collect();
+    let teams: Vec<_> = view
+        .teams
+        .iter()
+        .map(|team| {
+            let members: Vec<_> = team
+                .members
+                .iter()
+                .filter_map(|id| keys.get(id.as_str()))
+                .collect();
+            let name = team.name.replace(&team.captain_id, "Unbekannt");
+            json!({
+                "team_id": team.team_id,
+                "name": name,
+                "captain_key": keys.get(team.captain_id.as_str()),
+                "members": members,
+                "rank_sum": team.rank_sum,
+            })
+        })
+        .collect();
+    let pool: Vec<_> = view
+        .pool
+        .iter()
+        .filter_map(|player| {
+            let key = keys.get(player.discord_id.as_str())?;
+            Some(json!({
+                "player_key": key,
+                "display_name": public_name(&player.display_name, &player.discord_id),
+                "rank_label": player.rank_label,
+                "score": player.score,
+            }))
+        })
+        .collect();
+    let picks: Vec<_> = view
+        .picks
+        .iter()
+        .filter_map(|pick| {
+            let key = keys.get(pick.discord_id.as_str())?;
+            Some(json!({
+                "turn_index": pick.turn_index,
+                "team_id": pick.team_id,
+                "player_key": key,
+                "source": pick.source,
+            }))
+        })
+        .collect();
     json!({
-        "captain_pick": view,
+        "captain_pick": {
+            "state": view.state,
+            "turn_index": view.turn_index,
+            "total_turns": view.total_turns,
+            "deadline": view.deadline,
+            "pick_seconds": view.pick_seconds,
+            "team_on_turn": view.team_on_turn,
+            "teams": teams,
+            "pool": pool,
+            "picks": picks,
+        },
         "viewer": viewer_json(view, viewer),
-        "players": view.players,
+        "players": players,
     })
 }
 
@@ -193,16 +270,8 @@ async fn captain_pick_route(
 
 #[derive(Deserialize)]
 struct PickBody {
-    player_id: Value,
+    player_key: String,
     turn_index: i64,
-}
-
-fn parse_discord_id(value: &Value) -> Option<i64> {
-    match value {
-        Value::String(text) => text.trim().parse().ok(),
-        Value::Number(number) => number.as_i64(),
-        _ => None,
-    }
 }
 
 async fn submit_pick_route(
@@ -215,8 +284,20 @@ async fn submit_pick_route(
         .discord_id
         .parse::<i64>()
         .map_err(|_| WebError::forbidden("Du bist gerade nicht am Zug."))?;
-    let player = parse_discord_id(&body.player_id)
+    let signup_id = body
+        .player_key
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0)
         .ok_or_else(|| WebError::bad_request("Ungültige Spieler-ID"))?;
+    let player = sqlx::query_scalar(
+        "SELECT discord_id FROM turnier.captain_pick_pool WHERE tournament_id = $1 AND signup_id = $2",
+    )
+    .bind(tournament_id)
+    .bind(signup_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| pick_error(PickError::PlayerUnavailable))?;
     let outcome = submit_pick(
         &state,
         PickRequest {

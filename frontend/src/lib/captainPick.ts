@@ -6,8 +6,8 @@ export function mergePlayerNames(previous: PlayerNames, view: CaptainPickView | 
   if (!view?.captain_pick) return previous
   const next = new Map(previous)
   for (const player of [...view.captain_pick.pool, ...(view.players ?? [])]) {
-    const known = next.get(player.discord_id)
-    next.set(player.discord_id, { ...known, ...player, display_name: player.display_name ?? known?.display_name ?? null })
+    const known = next.get(player.player_key)
+    next.set(player.player_key, { ...known, ...player, display_name: player.display_name ?? known?.display_name ?? null })
   }
   return next
 }
