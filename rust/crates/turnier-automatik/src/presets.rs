@@ -181,10 +181,11 @@ pub async fn create(pool: &Pool, preset: &NewPreset) -> AutomatikResult<Preset> 
 
 /// Listet alle Presets, stabil nach ID sortiert.
 pub async fn list(pool: &Pool) -> AutomatikResult<Vec<Preset>> {
-    let rows =
-        sqlx::query_as::<_, PresetRow>("SELECT * FROM turnier.tournament_presets ORDER BY id")
-            .fetch_all(pool)
-            .await?;
+    let rows = sqlx::query_as::<_, PresetRow>(
+        "SELECT * FROM turnier.tournament_presets WHERE purpose = 'routine' ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
@@ -195,7 +196,7 @@ pub async fn list_active_by_category(
 ) -> AutomatikResult<Vec<Preset>> {
     let rows = sqlx::query_as::<_, PresetRow>(
         "SELECT * FROM turnier.tournament_presets \
-         WHERE category = $1 AND active = true ORDER BY id",
+         WHERE category = $1 AND active = true AND purpose = 'routine' ORDER BY id",
     )
     .bind(category)
     .fetch_all(pool)
@@ -205,11 +206,12 @@ pub async fn list_active_by_category(
 
 /// Laedt ein Preset per ID.
 pub async fn get(pool: &Pool, preset_id: i64) -> AutomatikResult<Option<Preset>> {
-    let row =
-        sqlx::query_as::<_, PresetRow>("SELECT * FROM turnier.tournament_presets WHERE id = $1")
-            .bind(preset_id)
-            .fetch_optional(pool)
-            .await?;
+    let row = sqlx::query_as::<_, PresetRow>(
+        "SELECT * FROM turnier.tournament_presets WHERE id = $1 AND purpose = 'routine'",
+    )
+    .bind(preset_id)
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(Into::into))
 }
 
@@ -226,7 +228,7 @@ pub async fn update(
              final_series_format = $6, tournament_mode = $7, tournament_game_mode = $8, \
              match_objective = $9, invite_mode = $10, reminder_offsets = $11, start_reminder_offsets = $12, \
              rules = $13, description_template = $14, updated_at = $15 \
-         WHERE id = $16 RETURNING *",
+         WHERE id = $16 AND purpose = 'routine' RETURNING *",
     )
     .bind(&changes.name)
     .bind(changes.category)
@@ -257,7 +259,7 @@ pub async fn update(
 pub async fn set_active(pool: &Pool, preset_id: i64, active: bool) -> AutomatikResult<bool> {
     let now = now_utc();
     let res = sqlx::query(
-        "UPDATE turnier.tournament_presets SET active = $1, updated_at = $2 WHERE id = $3",
+        "UPDATE turnier.tournament_presets SET active = $1, updated_at = $2 WHERE id = $3 AND purpose = 'routine'",
     )
     .bind(active)
     .bind(now)
@@ -269,9 +271,10 @@ pub async fn set_active(pool: &Pool, preset_id: i64, active: bool) -> AutomatikR
 
 /// Loescht ein Preset.
 pub async fn delete(pool: &Pool, preset_id: i64) -> AutomatikResult<bool> {
-    let res = sqlx::query("DELETE FROM turnier.tournament_presets WHERE id = $1")
-        .bind(preset_id)
-        .execute(pool)
-        .await?;
+    let res =
+        sqlx::query("DELETE FROM turnier.tournament_presets WHERE id = $1 AND purpose = 'routine'")
+            .bind(preset_id)
+            .execute(pool)
+            .await?;
     Ok(res.rows_affected() > 0)
 }

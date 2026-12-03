@@ -20,6 +20,8 @@ import type { Tournament } from '@/types/tournament'
 import ChoiceCards from './settings/ChoiceCards'
 import GameRulesFields from './settings/GameRulesFields'
 import SpecialSettingsFields from './settings/SpecialSettingsFields'
+import TeamFormationFields from './settings/TeamFormationFields'
+import { effectiveFormation, formationEditable, preAssignsOnePlayerTeams } from '@/lib/pugSettings'
 import { SettingsSection, SubHeading } from './settings/SettingsSection'
 import { BasicsFields, DateFields, MatchFormatFields, ReminderFields } from './settings/StandardFields'
 import { autoFormatSelectable, buildUpdatePayload, editDateEntries, initialEditState, type EditForm } from './settings/editForm'
@@ -109,6 +111,7 @@ export default function TournamentManager({
   const [form, setForm] = useState<EditForm>(initial.form)
   const [special, setSpecial] = useState(initial.special)
   const [gameRules, setGameRules] = useState(initial.gameRules)
+  const [pug, setPug] = useState(initial.pug)
   const [customJsonError, setCustomJsonError] = useState('')
   const [dateError, setDateError] = useState('')
   const [setupTab, setSetupTab] = useState<SetupTab>(() => lastSetupTab.get(tournament.id) ?? 'settings')
@@ -161,7 +164,7 @@ export default function TournamentManager({
       selectTab('settings')
       return
     }
-    const result = buildUpdatePayload({ form, special, gameRules }, initial, tournament, canChangeTournamentMode)
+    const result = buildUpdatePayload({ form, special, gameRules, pug }, initial, tournament, canChangeTournamentMode)
     if (!result.ok) {
       setCustomJsonError(result.error)
       selectTab('rules')
@@ -344,8 +347,12 @@ export default function TournamentManager({
         )}
         {tournament.status === 'registration' && (
           <p className="text-xs text-muted">
-            {tournament.invite_mode === 'solo_only' && tournament.team_size <= 1
+            {preAssignsOnePlayerTeams(tournament)
               ? 'Bei 1v1 spielt jeder für sich. Beim Öffnen des Check-ins, auch automatisch zur geplanten Zeit, bekommt jeder angemeldete Spieler sein eigenes Team. Ohne Anmeldung bleibt die Anmeldung auch nach der geplanten Zeit offen.'
+              : effectiveFormation(tournament) === 'auto'
+              ? 'Nach dem Öffnen checken die Spieler ein. Beim Abschluss des Check-ins verteilt der Bot alle Eingecheckten nach Rang auf ausgeglichene Teams. Im Team-Builder unter „Teilnehmer“ kannst du danach noch tauschen.'
+              : effectiveFormation(tournament) === 'captain_pick'
+              ? 'Nach dem Öffnen checken die Spieler ein. Beim Abschluss des Check-ins werden die ranghöchsten Spieler Captains und wählen ihre Teams auf der Turnierseite oder in Discord.'
               : tournament.invite_mode === 'solo_only'
               ? 'Nach dem Öffnen checken die Spieler ein. Danach baut ihr die Teams im Team-Builder unter „Teilnehmer“, oder ein Admin bildet sie unter „Check-in“ mit „Teams ausgleichen“.'
               : teamCount === 0
@@ -407,6 +414,7 @@ export default function TournamentManager({
             <BasicsFields idPrefix="admin" value={form} onChange={update} />
             <div className="space-y-4">
               <SubHeading>Ablauf</SubHeading>
+              {pug.matchFormat !== 'single_match' && (
               <ChoiceCards
                 name="admin-tournament-mode"
                 legend="Turniermodus"
@@ -424,10 +432,25 @@ export default function TournamentManager({
                     : 'Änderbar im Check-in oder in der Gruppenphase, solange noch kein Gruppenspiel gespielt wurde.'
                 }
               />
-              <MatchFormatFields idPrefix="admin" value={form} onChange={update} league={league} />
+              )}
+              <MatchFormatFields idPrefix="admin" value={form} onChange={update} league={league} singleMatch={pug.matchFormat === 'single_match'} />
             </div>
             <DateFields idPrefix="admin" entries={editDateEntries(form, update, form.tournamentMode)} />
             <ReminderFields idPrefix="admin" value={form} onChange={update} />
+          </SettingsSection>
+
+          <SettingsSection
+            title="Teambildung und Format"
+            description="Wie die Teams entstehen und ob ein Bracket oder ein einzelnes Match gespielt wird."
+          >
+            <TeamFormationFields
+              idPrefix="admin"
+              pug={pug}
+              special={special}
+              onPugChange={setPug}
+              onSpecialChange={setSpecial}
+              locked={!formationEditable(tournament.status)}
+            />
           </SettingsSection>
 
           <SettingsSection

@@ -146,6 +146,7 @@ async fn confirm_keeps_bench_members_without_checkin() {
                 expected_snapshot_token: Some(&preview.snapshot_token),
                 advance_to_group_phase: false,
                 fill_from_solos: true,
+                ..Default::default()
             },
         )
         .await
@@ -281,6 +282,7 @@ async fn kept_bench_only_team_gets_a_starting_captain() {
             expected_snapshot_token: Some(&preview.snapshot_token),
             advance_to_group_phase: false,
             fill_from_solos: true,
+            ..Default::default()
         },
     )
     .await
@@ -355,6 +357,7 @@ async fn checked_in_bench_member_beats_earlier_absent_bench_member_for_captain()
             expected_snapshot_token: Some(&preview.snapshot_token),
             advance_to_group_phase: false,
             fill_from_solos: true,
+            ..Default::default()
         },
     )
     .await

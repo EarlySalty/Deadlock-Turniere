@@ -183,7 +183,7 @@ async fn auto_mode_in_solo_pug_uses_the_finished_teams() {
     let db = temp_db().await;
     let pool = db.pool().clone();
     let id = auto_tournament_with_teams(&pool, 12).await;
-    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only' WHERE id = $1")
+    sqlx::query("UPDATE turnier.tournaments SET invite_mode = 'solo_only', team_formation = 'orga' WHERE id = $1")
         .bind(id)
         .execute(&pool)
         .await

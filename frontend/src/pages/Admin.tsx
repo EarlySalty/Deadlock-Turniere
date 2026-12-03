@@ -48,6 +48,8 @@ import AutoLobbyButton from '@/components/admin/AutoLobbyButton'
 import { effectiveBracketFormat } from '@/lib/bracketFormat'
 import { bracketHasResults, isPugTournament } from '@/lib/adminWorkflow'
 import SoloBalancePanel from '@/components/admin/SoloBalancePanel'
+import CaptainPickBoard from '@/components/tournament/CaptainPickBoard'
+import { effectiveFormation, isSingleMatch } from '@/lib/pugSettings'
 import { useAuth } from '@/hooks/useAuth'
 import {
   Archive,
@@ -163,6 +165,7 @@ export default function Admin() {
   const hasGroups = Boolean(liveDetail?.groups.some((g) => g.matches.length > 0))
   const hasBracket = Boolean(liveDetail?.bracket_matches.length)
   const liveLeague = isLeague(liveDetail?.tournament_mode)
+  const liveSingleMatch = liveDetail ? isSingleMatch(liveDetail) : false
 
   const phaseKey = useRef<string | null>(null)
   const liveManagerNotice = noticeText(managerNotice, liveDetail)
@@ -427,6 +430,14 @@ export default function Admin() {
 
                     {activePhase === 'participants' && canManageParticipants && (
                       <ParticipantMarksContext.Provider value={participantMarks}>
+                        {effectiveFormation(liveDetail) === 'captain_pick' && liveDetail.status === 'checkin' && (
+                          <CaptainPickBoard
+                            tournamentId={liveDetail.id}
+                            enabled
+                            readOnly
+                            adminNote="Solange gewählt wird, entstehen die Teams aus den Picks. Ändere sie im Team-Builder erst nach dem letzten Pick."
+                          />
+                        )}
                         <TeamBuilderPanel
                           key={liveDetail.id}
                           tournamentId={liveDetail.id}
@@ -444,7 +455,15 @@ export default function Admin() {
 
                     {activePhase === 'checkin' && liveDetail.status === 'checkin' && (
                       <ParticipantMarksContext.Provider value={participantMarks}>
-                        {isPugTournament(liveDetail) && liveDetail.team_size > 1 && user?.is_admin && (
+                        {effectiveFormation(liveDetail) === 'captain_pick' && (
+                          <CaptainPickBoard
+                            tournamentId={liveDetail.id}
+                            enabled
+                            readOnly
+                            adminNote="Die Captains wählen auf der Turnierseite oder in Discord. Läuft die Zeit ab, wählt der Bot."
+                          />
+                        )}
+                        {isPugTournament(liveDetail) && effectiveFormation(liveDetail) !== 'captain_pick' && liveDetail.team_size > 1 && user?.is_admin && (
                           <SoloBalancePanel
                             key={liveDetail.id}
                             tournamentId={liveDetail.id}
@@ -453,7 +472,7 @@ export default function Admin() {
                             teams={liveDetail.teams}
                           />
                         )}
-                        {isPugTournament(liveDetail) && liveDetail.team_size > 1 && !user?.is_admin && (
+                        {isPugTournament(liveDetail) && effectiveFormation(liveDetail) !== 'captain_pick' && liveDetail.team_size > 1 && !user?.is_admin && (
                           <p className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted">
                             „Teams ausgleichen“ darf nur ein Admin. Du kannst die Teams selbst im Team-Builder unter „Teilnehmer“ bauen und danach das Turnier starten.
                           </p>
@@ -464,6 +483,7 @@ export default function Admin() {
                           teams={liveDetail.teams}
                           signups={liveDetail.signups}
                           league={liveLeague}
+                          formation={effectiveFormation(liveDetail)}
                           onStatusChanged={(text) => {
                             setManagerNotice(null)
                             setLiveNotice(newNotice(liveDetail.id, text))
@@ -520,30 +540,34 @@ export default function Admin() {
                     {activePhase === 'bracket' && hasBracket && (
                       <section className="space-y-4">
                         <header>
-                          <h2 className="text-lg font-semibold text-foreground">Matches</h2>
-                          <p className="mt-1 text-sm text-muted">
-                            {effectiveBracketFormat(liveDetail) === 'double_elimination'
-                              ? 'Bracket-Übersicht und Match-Steuerung. Winner-Bracket läuft auf Stream, Loser-Bracket parallel.'
-                              : 'Bracket-Übersicht und Match-Steuerung im K.-o.-System.'}
-                          </p>
+                          <h2 className="text-lg font-semibold text-foreground">{liveSingleMatch ? 'Match' : 'Matches'}</h2>
+                          {!liveSingleMatch && (
+                            <p className="mt-1 text-sm text-muted">
+                              {effectiveBracketFormat(liveDetail) === 'double_elimination'
+                                ? 'Bracket-Übersicht und Match-Steuerung. Winner-Bracket läuft auf Stream, Loser-Bracket parallel.'
+                                : 'Bracket-Übersicht und Match-Steuerung im K.-o.-System.'}
+                            </p>
+                          )}
                         </header>
                         <AutoLobbyButton
                           tournamentId={liveDetail.id}
                           enabled={liveDetail.auto_lobby_enabled}
                         />
-                        {liveDetail.mini_groups.length > 0 && (
+                        {!liveSingleMatch && liveDetail.mini_groups.length > 0 && (
                           <MiniGroupPanel
                             miniGroups={liveDetail.mini_groups}
                             matches={liveDetail.bracket_matches}
                             teams={liveDetail.teams}
                           />
                         )}
-                        <BracketView
-                          matches={liveDetail.bracket_matches}
-                          teams={liveDetail.teams}
-                          format={effectiveBracketFormat(liveDetail)}
-                          miniGroups={liveDetail.mini_groups}
-                        />
+                        {!liveSingleMatch && (
+                          <BracketView
+                            matches={liveDetail.bracket_matches}
+                            teams={liveDetail.teams}
+                            format={effectiveBracketFormat(liveDetail)}
+                            miniGroups={liveDetail.mini_groups}
+                          />
+                        )}
                         <MatchAdminPanel
                           tournamentId={liveDetail.id}
                           matches={liveDetail.bracket_matches}

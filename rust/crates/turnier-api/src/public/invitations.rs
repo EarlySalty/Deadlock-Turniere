@@ -96,6 +96,7 @@ async fn invite_to_team_by_signup(
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
     helpers::ensure_captain(&user, &team.captain_discord_id)?;
     helpers::ensure_player_teams_allowed(&t)?;
@@ -388,6 +389,7 @@ async fn accept_team_invitation(
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let invitation: Option<InvitationRow> = sqlx::query_as(
         r#"SELECT discord_id, team_id, status, expires_at
          FROM turnier."team_invitations" WHERE id = $1 AND tournament_id = $2 FOR UPDATE"#,
@@ -504,6 +506,7 @@ async fn apply_to_team(
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     helpers::ensure_player_teams_allowed(&t)?;
     helpers::ensure_registration_open(t.status)?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
@@ -684,6 +687,7 @@ async fn accept_team_application(
 
     let mut tx = pool.begin().await?;
     let t = helpers::lock_tournament_or_404(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let team = helpers::load_team_or_404(&mut *tx, tournament_id, team_id).await?;
     helpers::ensure_captain_or_mod(&user, &team.captain_discord_id)?;
     helpers::ensure_player_teams_allowed(&t)?;

@@ -35,6 +35,7 @@ const PH_VOTE_VIA_DISCORD: &str = "Stimmen werden ausschließlich im Mod-Discord
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/presets", get(list_presets).post(create_preset))
+        .route("/api/admin/quick-presets", get(list_quick_presets))
         .route(
             "/api/admin/presets/{id}",
             get(get_preset).put(update_preset).delete(delete_preset),
@@ -359,6 +360,25 @@ async fn list_presets(
 ) -> WebResult<Json<Vec<PresetDto>>> {
     let presets = presets::list(&state.pool).await?;
     Ok(Json(presets.into_iter().map(PresetDto::from).collect()))
+}
+
+async fn list_quick_presets(
+    State(state): State<AppState>,
+    _mod: ModUser,
+) -> WebResult<Json<Value>> {
+    let presets = turnier_automatik::quick::list_quick(&state.pool, false).await?;
+    let mut out = Vec::with_capacity(presets.len());
+    for preset in presets {
+        let description = preset.description_template.clone();
+        let mut value = serde_json::to_value(preset)
+            .map_err(|_| WebError::internal("Vorlage konnte nicht gelesen werden"))?;
+        if let Value::Object(map) = &mut value {
+            map.insert("description".into(), json!(description));
+            map.insert("discord_mirror_default".into(), json!(true));
+        }
+        out.push(value);
+    }
+    Ok(Json(json!({ "presets": out })))
 }
 
 async fn create_preset(

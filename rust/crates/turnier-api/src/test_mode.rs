@@ -36,7 +36,8 @@ use sqlx::{Postgres, QueryBuilder};
 use turnier_config::Config;
 use turnier_core::tournament::{check_team_size, TEAM_SIZE_MAX};
 use turnier_core::{
-    InviteMode, RecruitmentStatus, TeamRole, TournamentGameMode, TournamentMode, TournamentStatus,
+    InviteMode, RecruitmentStatus, TeamFormation, TeamRole, TournamentGameMode, TournamentMode,
+    TournamentStatus,
 };
 use turnier_engine::engine::double_elim::MIN_BRACKET_ENTRANTS;
 use turnier_engine::{FinalizeCheckinParams, TeamNamePool};
@@ -963,11 +964,11 @@ async fn create_test_tournament(
             tournament_mode, tournament_game_mode, auto_lobby_enabled,
             exclude_from_leaderboard, is_test, reminder_offsets, start_reminder_offsets,
             created_at, updated_at, invite_mode, series_format, match_objective,
-            no_show_grace_minutes, source
+            no_show_grace_minutes, source, team_formation
          )
          VALUES ($1, 'checkin', $2, $3, $4, $5, $6, $7, $8, 'single_elimination', $9,
                  $10, $11, false, true, true, $12, $13, now(), now(), $14, 1,
-                 'auto', 10, 'test_mode')
+                 'auto', 10, 'test_mode', $15)
          RETURNING id"#,
     )
     .bind(&body.name)
@@ -989,6 +990,11 @@ async fn create_test_tournament(
         InviteMode::SoloOnly
     } else {
         InviteMode::Always
+    })
+    .bind(if body.solo_signups {
+        TeamFormation::Auto
+    } else {
+        TeamFormation::Players
     })
     .fetch_one(&mut *tx)
     .await?;
@@ -1125,10 +1131,12 @@ async fn advance_test_tournament(
 ) -> WebResult<()> {
     if body.advance_to != TestAdvance::Checkin {
         // Dry-Run für den Snapshot-Token, dann bestätigtes Vorrücken.
+        let rank_scores = crate::admin::phases::checkin_rank_scores(state, tournament_id).await?;
         let preview = turnier_engine::finalize_checkin(
             &state.pool,
             tournament_id,
             FinalizeCheckinParams {
+                rank_scores: rank_scores.clone(),
                 confirm: false,
                 ..Default::default()
             },
@@ -1138,6 +1146,7 @@ async fn advance_test_tournament(
             state,
             tournament_id,
             FinalizeCheckinParams {
+                rank_scores,
                 confirm: true,
                 actor_id: Some(actor_id),
                 expected_snapshot_token: Some(&preview.snapshot_token),

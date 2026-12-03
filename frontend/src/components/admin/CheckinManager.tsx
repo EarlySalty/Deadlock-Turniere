@@ -4,6 +4,7 @@ import CheckinStartPlan from '@/components/admin/CheckinStartPlan'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
 import { useAdminCheckin, useAdminCheckins, useDeleteAdminSignup, useDeleteAdminTeam, useFinalizeCheckin, useRevertCheckin } from '@/hooks/useTournament'
+import { useCaptainPick } from '@/hooks/usePug'
 import { usePendingDraftChanges } from '@/components/admin/teamBuilderDrafts'
 import { latestActionError } from '@/lib/latestError'
 import { keepsRosters } from '@/lib/checkinMode'
@@ -12,6 +13,7 @@ import { pluralWord, pluralize } from '@/lib/countLabel'
 import type {
   FinalizeCheckinResult,
   Team,
+  TeamFormation,
   TournamentSignup,
 } from '@/types/tournament'
 import { AlertCircle, CheckCircle2, ClipboardCheck, TriangleAlert, UserCheck, X } from 'lucide-react'
@@ -24,6 +26,7 @@ interface CheckinManagerProps {
   teams: Team[]
   signups: TournamentSignup[]
   league?: boolean
+  formation?: TeamFormation
   onStatusChanged?: (message: string) => void
 }
 
@@ -41,11 +44,15 @@ export default function CheckinManager({
   teams,
   signups,
   league = false,
+  formation = 'players',
   onStatusChanged,
 }: CheckinManagerProps) {
+  const captainPick = formation === 'captain_pick'
   const { data: adminCheckins, error: checkinsError } = useAdminCheckins(tournamentId)
   const deleteSignup = useDeleteAdminSignup()
   const adminCheckin = useAdminCheckin(tournamentId)
+  const { data: draft } = useCaptainPick(tournamentId, formation === 'captain_pick')
+  const rosterLocked = formation === 'captain_pick' && draft?.captain_pick != null
   const finalizeMutation = useFinalizeCheckin(tournamentId)
   const revertMutation = useRevertCheckin(tournamentId)
   const deleteTeam = useDeleteAdminTeam()
@@ -201,7 +208,9 @@ export default function CheckinManager({
       },
       {
         onSuccess: (result) => {
-          const message = league
+          const message = result.captain_pick_started
+            ? 'Check-in abgeschlossen. Die Captains wählen jetzt ihre Teams. Das Turnier startet nach dem letzten Pick.'
+            : league
             ? 'Check-in abgeschlossen. Der Spielplan steht, du findest ihn unter „Spielplan“.'
             : result.advanced_to_bracket
               ? 'Check-in abgeschlossen. Das Turnier läuft, die Matches stehen im Bracket.'
@@ -349,10 +358,10 @@ export default function CheckinManager({
                         {checkinsKnown && !checkedIn && (
                           <button
                             type="button"
-                            disabled={isBusy || pendingCheckins.has(row.discord_id)}
+                            disabled={rosterLocked || isBusy || pendingCheckins.has(row.discord_id)}
                             onClick={() => void checkinParticipant(row)}
                             aria-label={`${playerName(row.discord_name)} einchecken`}
-                            title="Einchecken"
+                            title={rosterLocked ? 'Der Check-in ist während der Captain-Wahl gesperrt.' : 'Einchecken'}
                             className="rounded p-1.5 text-muted hover:bg-green-500/10 hover:text-green-400 disabled:opacity-50"
                           >
                             <UserCheck size={15} />
@@ -361,7 +370,7 @@ export default function CheckinManager({
                         {row.signup_id !== null && (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={rosterLocked || isBusy}
                             onClick={() => removeParticipant(row)}
                             aria-label={`${playerName(row.discord_name)} aus dem Turnier entfernen`}
                             title="Aus dem Turnier entfernen"
@@ -466,11 +475,23 @@ export default function CheckinManager({
 
             {preview.created_teams.length > 0 && (
               <div className="mt-5 space-y-3">
-                <h4 className="text-base font-semibold text-foreground">Automatisch gebildete Teams</h4>
-                <p className="text-sm text-amber-200">
-                  Diese Teams entstehen aus der Reihenfolge des Check-ins, nicht aus einer Wahl. Wenn ihr eigene Teams habt,
-                  baut sie vorher im Team-Builder und speichert sie.
-                </p>
+                <h4 className="text-base font-semibold text-foreground">
+                  {formation === 'captain_pick' ? 'Captains für die Teamwahl' : 'Automatisch gebildete Teams'}
+                </h4>
+                {formation === 'auto' ? (
+                  <p className="text-sm text-muted">
+                    Der Bot verteilt die Eingecheckten nach Rang auf ausgeglichene Teams. Im Team-Builder kannst du danach noch tauschen.
+                  </p>
+                ) : formation === 'captain_pick' ? (
+                  <p className="text-sm text-muted">
+                    Nach dem Start wählen diese Captains abwechselnd aus den eingecheckten Spielern.
+                  </p>
+                ) : (
+                  <p className="text-sm text-amber-200">
+                    Diese Teams entstehen aus der Reihenfolge des Check-ins, nicht aus einer Wahl. Wenn ihr eigene Teams habt,
+                    baut sie vorher im Team-Builder und speichert sie.
+                  </p>
+                )}
                 <div className="grid gap-3 md:grid-cols-2">
                   {preview.created_teams.map((team) => (
                     <div key={team.team_name} className="rounded-xl border border-border bg-background/60 p-3">
@@ -486,6 +507,27 @@ export default function CheckinManager({
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {captainPick && (
+              <div className="mt-5 rounded-xl border border-border bg-background/60 p-4 text-sm text-foreground">
+                Mit dem Start werden die ranghöchsten Eingecheckten Captains und wählen abwechselnd ihre Spieler, auf der Turnierseite oder in Discord.
+                Das Turnier beginnt automatisch nach dem letzten Pick.
+              </div>
+            )}
+
+            {(preview.waitlist?.length ?? 0) > 0 && (
+              <div className="mt-5 space-y-2">
+                <h4 className="text-base font-semibold text-foreground">Warteliste</h4>
+                <p className="text-sm text-muted">
+                  {pluralize(preview.waitlist?.length ?? 0, 'Spieler passt', 'Spieler passen')} in kein volles Team und {pluralWord(preview.waitlist?.length ?? 0, 'bleibt', 'bleiben')} draußen.
+                </p>
+                <ul className="flex flex-wrap gap-2 text-sm text-foreground">
+                  {preview.waitlist?.map((entry) => (
+                    <li key={entry.discord_id} className="rounded-lg border border-border px-2 py-1">{playerName(entry.discord_name)}</li>
+                  ))}
+                </ul>
               </div>
             )}
 
@@ -564,7 +606,7 @@ export default function CheckinManager({
                 aria-describedby={startBlocker ? 'checkin-start-blocker' : undefined}
                 onClick={confirmStart}
               >
-                {finalizeMutation.isPending ? 'Startet...' : 'Turnier jetzt starten'}
+                {finalizeMutation.isPending ? 'Startet...' : captainPick ? 'Captain-Pick starten' : 'Turnier jetzt starten'}
               </Button>
             </div>
           </div>

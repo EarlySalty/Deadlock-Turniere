@@ -12,8 +12,9 @@ use serde_json::{json, Value};
 use sqlx::{Postgres, QueryBuilder, Row};
 
 use turnier_core::{
-    AdminTournamentSummary, InviteMode, LobbySettingsPreset, Patch, Tournament, TournamentCreate,
-    TournamentDetail, TournamentMode, TournamentStatus, TournamentUpdate,
+    AdminTournamentSummary, BracketFormat, InviteMode, LobbySettingsPreset, MatchFormat, Patch,
+    TeamFormation, Tournament, TournamentCreate, TournamentDetail, TournamentMode,
+    TournamentStatus, TournamentUpdate,
 };
 use turnier_engine::league::DEFAULT_SLOT_MINUTES;
 use turnier_engine::{
@@ -234,6 +235,9 @@ async fn create_tournament(
 
     let mut tx = state.pool.begin().await?;
     turnier_scheduler::acquire_tournament_schedule_lock(&mut tx).await?;
+    if let Some(preset_id) = body.preset_id {
+        ensure_quick_preset(&mut tx, preset_id).await?;
+    }
 
     let tournament_id: i64 = sqlx::query_scalar(
         r#"INSERT INTO turnier."tournaments"
@@ -242,11 +246,14 @@ async fn create_tournament(
           invite_mode, invite_window_start, invite_window_end, tournament_mode, tournament_game_mode,
           auto_lobby_enabled, exclude_from_leaderboard, is_test, reminder_offsets, rules,
           series_format, final_series_format, match_objective, no_show_grace_minutes,
-          start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots, require_steam_link, min_rank)
+          start_reminder_offsets, lobby_settings, source, tournament_mode_auto, bench_slots, require_steam_link, min_rank,
+          team_formation, match_format, captain_pick_seconds, discord_mirror, preset_id)
          VALUES ($1, 'draft', $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::timestamptz,
                  $8::timestamptz, $9::timestamptz, $10, now(), now(), $11,
                  $12::timestamptz, $13::timestamptz, $14, $15, $16, $17, $18,
-                 $19, $20, $21, $22, $23, $24, $25, $26, 'manual', $27, $28, $29, $30)
+                 $19, $20, $21, $22, $23, $24, $25, $26,
+                 CASE WHEN $35::BIGINT IS NULL THEN 'manual' ELSE 'quick_preset' END,
+                 $27, $28, $29, $30, $31, $32, $33, $34, $35)
          RETURNING id"#,
     )
     .bind(&body.name)
@@ -279,6 +286,14 @@ async fn create_tournament(
     .bind(body.bench_slots)
     .bind(body.require_steam_link)
     .bind(body.min_rank.map(|rank| rank as i32))
+    .bind(
+        body.team_formation
+            .unwrap_or_else(|| turnier_core::tournament::default_team_formation(body.invite_mode)),
+    )
+    .bind(body.match_format)
+    .bind(body.captain_pick_seconds as i32)
+    .bind(body.discord_mirror)
+    .bind(body.preset_id)
     .fetch_one(&mut *tx)
     .await?;
     ensure_registration_window(&mut tx, tournament_id).await?;
@@ -323,6 +338,136 @@ async fn create_tournament(
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
+async fn ensure_quick_preset(conn: &mut sqlx::PgConnection, preset_id: i64) -> WebResult<()> {
+    let preset = turnier_automatik::quick::get_quick(conn, preset_id).await?;
+    if preset.is_some_and(|preset| preset.active) {
+        return Ok(());
+    }
+    Err(WebError::bad_request(
+        "Diese Vorlage gibt es nicht oder sie ist deaktiviert.",
+    ))
+}
+
+struct PugSettingsPatch {
+    invite_mode: InviteMode,
+    team_formation: TeamFormation,
+    match_format: MatchFormat,
+    team_size: i64,
+}
+
+type PugUpdate = (&'static str, Value, PatchBind);
+
+impl PugSettingsPatch {
+    fn from_row(row: &sqlx::postgres::PgRow) -> WebResult<Self> {
+        Ok(Self {
+            invite_mode: row.try_get("invite_mode")?,
+            team_formation: row.try_get("team_formation")?,
+            match_format: row.try_get("match_format")?,
+            team_size: row.try_get("team_size")?,
+        })
+    }
+
+    fn updates(
+        &self,
+        body: &TournamentUpdate,
+        status: TournamentStatus,
+        pending: &[(&'static str, PatchBind)],
+    ) -> WebResult<Vec<PugUpdate>> {
+        let mut out: Vec<PugUpdate> = Vec::new();
+        let invite_mode = body.invite_mode.unwrap_or(self.invite_mode);
+        let formation = match body.team_formation {
+            Some(value) => {
+                value
+                    .check_invite_mode(invite_mode)
+                    .map_err(WebError::bad_request)?;
+                Some(value)
+            }
+            None if invite_mode != self.invite_mode
+                && self.team_formation.check_invite_mode(invite_mode).is_err() =>
+            {
+                Some(turnier_core::tournament::default_team_formation(
+                    invite_mode,
+                ))
+            }
+            None => None,
+        };
+        let formation_changes = formation.is_some_and(|value| value != self.team_formation);
+        let format_changes = body
+            .match_format
+            .is_some_and(|value| value != self.match_format);
+        if (formation_changes || format_changes)
+            && !matches!(
+                status,
+                TournamentStatus::Draft | TournamentStatus::Registration
+            )
+        {
+            return Err(WebError::bad_request(
+                "Teambildung und Spielformat lassen sich nur vor dem Check-in ändern.",
+            ));
+        }
+        turnier_core::tournament::check_captain_team_size(
+            formation.unwrap_or(self.team_formation),
+            body.team_size.unwrap_or(self.team_size),
+        )
+        .map_err(WebError::bad_request)?;
+        if let Some(value) = formation {
+            let text = serde_value_str(&value);
+            out.push(("team_formation", json!(text), PatchBind::Text(Some(text))));
+        }
+        let match_format = body.match_format.unwrap_or(self.match_format);
+        if let Some(value) = body.match_format {
+            let text = serde_value_str(&value);
+            out.push(("match_format", json!(text), PatchBind::Text(Some(text))));
+        }
+        if match_format == MatchFormat::SingleMatch {
+            out.extend(single_match_layout(body, pending)?);
+        }
+        if let Some(value) = body.captain_pick_seconds {
+            out.push((
+                "captain_pick_seconds",
+                json!(value),
+                PatchBind::I64(Some(value)),
+            ));
+        }
+        if let Some(value) = body.discord_mirror {
+            out.push(("discord_mirror", json!(value), PatchBind::Bool(value)));
+        }
+        Ok(out)
+    }
+}
+
+fn single_match_layout(
+    body: &TournamentUpdate,
+    pending: &[(&'static str, PatchBind)],
+) -> WebResult<Vec<PugUpdate>> {
+    let wrong_mode = matches!(body.force_tournament_mode, Patch::Null)
+        || matches!(body.force_tournament_mode, Patch::Value(mode) if mode != TournamentMode::BracketOnly);
+    let wrong_bracket = body
+        .bracket_format
+        .is_some_and(|format| format != BracketFormat::SingleElimination);
+    if wrong_mode || wrong_bracket {
+        return Err(WebError::bad_request(
+            "Ein Einzelmatch läuft immer als K.-o.-Spiel zwischen zwei Teams.",
+        ));
+    }
+    let already = |column: &str| pending.iter().any(|(name, _)| *name == column);
+    let mut out: Vec<PugUpdate> = vec![("final_series_format", Value::Null, PatchBind::I64(None))];
+    if !already("tournament_mode") {
+        let mode = serde_value_str(&TournamentMode::BracketOnly);
+        out.push(("tournament_mode", json!(mode), PatchBind::Text(Some(mode))));
+        out.push(("tournament_mode_auto", json!(false), PatchBind::Bool(false)));
+    }
+    if !already("bracket_format") {
+        let format = serde_value_str(&BracketFormat::SingleElimination);
+        out.push((
+            "bracket_format",
+            json!(format),
+            PatchBind::Text(Some(format)),
+        ));
+    }
+    Ok(out)
+}
+
 /// serde-String eines String-Enums (z. B. `bracket_format` → `single_elimination`).
 fn serde_value_str<T: serde::Serialize>(value: &T) -> String {
     serde_json::to_value(value)
@@ -342,6 +487,21 @@ async fn update_tournament(
     let mut tx = state.pool.begin().await?;
     turnier_scheduler::acquire_tournament_schedule_lock(&mut tx).await?;
     let existing = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    let pug_settings = PugSettingsPatch::from_row(&existing)?;
+    let previous_bench_slots: i64 = existing.try_get("bench_slots")?;
+    let bench_changes = body
+        .bench_slots
+        .is_some_and(|slots| slots != previous_bench_slots);
+    if body
+        .team_size
+        .is_some_and(|size| size != pug_settings.team_size)
+        || body
+            .invite_mode
+            .is_some_and(|mode| mode != pug_settings.invite_mode)
+        || bench_changes
+    {
+        turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
+    }
     let current_status: TournamentStatus = existing.try_get("status")?;
     let existing_mode: TournamentMode = existing.try_get("tournament_mode")?;
 
@@ -377,7 +537,9 @@ async fn update_tournament(
         push_typed!("team_size", json!(v), PatchBind::I64(Some(v)));
     }
     if let Some(v) = body.bench_slots {
-        ensure_bench_fits(&mut tx, tournament_id, v).await?;
+        if bench_changes {
+            ensure_bench_fits(&mut tx, tournament_id, v).await?;
+        }
         push_typed!("bench_slots", json!(v), PatchBind::I64(Some(v)));
     }
     if let Some(v) = body.bracket_format {
@@ -387,10 +549,14 @@ async fn update_tournament(
     if let Some(v) = body.series_format {
         push_typed!("series_format", json!(v), PatchBind::I64(Some(v)));
     }
-    match &body.final_series_format {
-        Patch::Missing => {}
-        Patch::Null => push_typed!("final_series_format", Value::Null, PatchBind::I64(None)),
-        Patch::Value(v) => push_typed!("final_series_format", json!(v), PatchBind::I64(Some(*v))),
+    if body.match_format.unwrap_or(pug_settings.match_format) != MatchFormat::SingleMatch {
+        match &body.final_series_format {
+            Patch::Missing => {}
+            Patch::Null => push_typed!("final_series_format", Value::Null, PatchBind::I64(None)),
+            Patch::Value(v) => {
+                push_typed!("final_series_format", json!(v), PatchBind::I64(Some(*v)))
+            }
+        }
     }
     match &body.registration_start {
         Patch::Missing => {}
@@ -445,9 +611,12 @@ async fn update_tournament(
         Patch::Value(v) => push_typed!("rules", json!(v), PatchBind::Text(Some(v.clone()))),
     }
 
+    let mode_auto: bool = existing.try_get("tournament_mode_auto")?;
     let mut mode_changed_to_bracket_only = false;
     match body.force_tournament_mode {
         Patch::Missing => {}
+        Patch::Null if mode_auto => {}
+        Patch::Value(mode) if mode == existing_mode && !mode_auto => {}
         Patch::Null => {
             if !matches!(
                 current_status,
@@ -574,6 +743,11 @@ async fn update_tournament(
             json!(v),
             PatchBind::Time(Some(v.clone()))
         ),
+    }
+
+    for (column, change, bind) in pug_settings.updates(&body, current_status, &updates)? {
+        changes.insert(column.to_string(), change);
+        updates.push((column, bind));
     }
 
     // Lobby-Settings: Preset oder Custom (Custom impliziert preset=custom).
@@ -772,10 +946,11 @@ async fn open_checkin(
                 "Check-in kann nur aus der Anmeldung geöffnet werden",
             ));
         }
-        let solo_only =
-            existing.try_get::<Option<InviteMode>, _>("invite_mode")? == Some(InviteMode::SoloOnly);
-        let team_size: i64 = existing.try_get("team_size")?;
-        if solo_only && team_size == 1 {
+        if turnier_engine::pre_assigns_one_player_teams(
+            existing.try_get("invite_mode")?,
+            existing.try_get("team_formation")?,
+            existing.try_get("team_size")?,
+        ) {
             let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
             let profiles = crate::public::helpers::enrich_for_ids(&state, ids).await?;
             assign_random_teams_with_profiles(
@@ -806,6 +981,7 @@ async fn revert_checkin(
 ) -> WebResult<Json<Tournament>> {
     let mut tx = state.pool.begin().await?;
     let existing = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let status: TournamentStatus = existing.try_get("status")?;
     if status != TournamentStatus::Checkin {
         return Err(WebError::bad_request(

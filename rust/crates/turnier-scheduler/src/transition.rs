@@ -9,7 +9,9 @@
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Row, Transaction};
 
-use turnier_core::{now_utc, parse_discord_id, InviteMode, TournamentMode, TournamentStatus};
+use turnier_core::{
+    now_utc, parse_discord_id, InviteMode, TeamFormation, TournamentMode, TournamentStatus,
+};
 use turnier_db::Pool;
 use turnier_discord::DiscordNotifier;
 use turnier_engine::league::DEFAULT_SLOT_MINUTES;
@@ -134,15 +136,22 @@ pub async fn advance_tournament_status(
 
     if next_status == TournamentStatus::Checkin {
         let invite_mode: Option<InviteMode> = locked.try_get("invite_mode")?;
+        let team_formation: TeamFormation = locked.try_get("team_formation")?;
         let team_size: i64 = locked.try_get("team_size")?;
-        prepare_checkin_in_tx(&mut tx, tournament_id, invite_mode, team_size)
-            .await
-            .map_err(|err| match err {
-                turnier_engine::TournamentError::Validation(msg) => {
-                    SchedulerError::InvalidTransition(msg)
-                }
-                other => other.into(),
-            })?;
+        prepare_checkin_in_tx(
+            &mut tx,
+            tournament_id,
+            invite_mode,
+            team_formation,
+            team_size,
+        )
+        .await
+        .map_err(|err| match err {
+            turnier_engine::TournamentError::Validation(msg) => {
+                SchedulerError::InvalidTransition(msg)
+            }
+            other => other.into(),
+        })?;
     }
     if mode == TournamentMode::League && next_status == TournamentStatus::Completed {
         ensure_league_is_finished(&mut tx, tournament_id).await?;

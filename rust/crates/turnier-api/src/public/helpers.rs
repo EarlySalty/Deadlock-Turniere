@@ -863,6 +863,10 @@ pub fn tournament_from_row(row: &sqlx::postgres::PgRow) -> WebResult<Tournament>
         no_show_grace_minutes: row.try_get("no_show_grace_minutes")?,
         rules: row.try_get("rules")?,
         is_test: row.try_get("is_test")?,
+        team_formation: row.try_get("team_formation")?,
+        match_format: row.try_get("match_format")?,
+        captain_pick_seconds: row.try_get::<i32, _>("captain_pick_seconds")? as i64,
+        discord_mirror: row.try_get("discord_mirror")?,
     })
 }
 
@@ -922,6 +926,10 @@ pub fn build_detail_public(
         lobby_settings: t.lobby_settings,
         rules: t.rules,
         is_test: t.is_test,
+        team_formation: t.team_formation,
+        match_format: t.match_format,
+        captain_pick_seconds: t.captain_pick_seconds,
+        discord_mirror: t.discord_mirror,
         teams,
         groups,
         bracket_matches,
@@ -1962,6 +1970,10 @@ mod tests {
             no_show_grace_minutes: 10,
             rules: None,
             is_test: false,
+            team_formation: turnier_core::TeamFormation::Players,
+            match_format: turnier_core::MatchFormat::Tournament,
+            captain_pick_seconds: 120,
+            discord_mirror: false,
         }
     }
 

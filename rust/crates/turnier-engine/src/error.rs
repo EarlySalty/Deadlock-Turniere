@@ -31,6 +31,9 @@ pub enum TournamentError {
     #[error("{0}")]
     StartGapConflict(String),
 
+    #[error("{0}")]
+    Conflict(String),
+
     /// Rang-Resolver-Fehler (Steam-/Discord-Lookup) beim Solo-Team-Bilden.
     #[cfg(feature = "persist")]
     #[error(transparent)]

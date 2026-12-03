@@ -1,8 +1,8 @@
 //! Phasen-Steuerung: Check-in finalisieren und Solo-Spieler zufällig verteilen.
 //! Delegiert an [`turnier_engine::finalize_checkin`] /
-//! [`turnier_engine::assign_random_teams`].
+//! [`turnier_engine::assign_random_teams_with_profiles`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -10,9 +10,10 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use turnier_core::{InviteMode, TeamFormation};
 use turnier_engine::{
-    assign_random_teams, finalize_checkin, FinalizeCheckinParams, FinalizeCheckinResult,
-    SoloShuffler,
+    assign_random_teams_with_profiles, finalize_checkin, unassigned_signup_discord_ids,
+    FinalizeCheckinParams, FinalizeCheckinResult, SoloShuffler,
 };
 
 use crate::error::{WebError, WebResult};
@@ -76,6 +77,7 @@ async fn checkin_participant(
     let mut tx = state.pool.begin().await?;
     let status = crate::public::helpers::lock_tournament_status(&mut tx, tournament_id).await?;
     crate::public::helpers::ensure_checkin_open(status)?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     if !crate::public::helpers::ensure_checkin_signup(&mut tx, tournament_id, participant_id, None)
         .await?
     {
@@ -118,6 +120,39 @@ struct FinalizeBody {
     snapshot_token: Option<String>,
     #[serde(default)]
     fill_from_solos: bool,
+}
+
+pub(crate) async fn checkin_rank_scores(
+    state: &AppState,
+    tournament_id: i64,
+) -> WebResult<HashMap<i64, i64>> {
+    let settings: Option<(InviteMode, TeamFormation)> =
+        sqlx::query_as("SELECT invite_mode, team_formation FROM turnier.tournaments WHERE id = $1")
+            .bind(tournament_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((invite_mode, formation)) = settings else {
+        return Ok(HashMap::new());
+    };
+    if !matches!(
+        formation.effective(invite_mode),
+        TeamFormation::Auto | TeamFormation::CaptainPick
+    ) {
+        return Ok(HashMap::new());
+    }
+    let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let profiles =
+        super::solo_balance::profiles_with_cache_fallback(state, tournament_id, &ids).await?;
+    let mut scores = HashMap::new();
+    for (discord_id, profile) in &profiles {
+        if let Ok(id) = discord_id.parse::<i64>() {
+            scores.insert(id, super::solo_balance::profile_score(profile));
+        }
+    }
+    Ok(scores)
 }
 
 pub(crate) async fn finalize_checkin_and_plan_lobbies(
@@ -168,10 +203,12 @@ async fn finalize_checkin_route(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
+    let rank_scores = checkin_rank_scores(&state, tournament_id).await?;
     let result = finalize_checkin_and_plan_lobbies(
         &state,
         tournament_id,
         FinalizeCheckinParams {
+            rank_scores,
             confirm: query.confirm,
             allowed_team_ids,
             actor_id: Some(&user.discord_id),
@@ -248,6 +285,12 @@ async fn finalize_checkin_route(
             "discord_id": p.discord_id,
             "discord_name": p.discord_name,
         })).collect::<Vec<_>>(),
+        "team_formation": result.team_formation,
+        "captain_pick_started": result.captain_pick_started,
+        "waitlist": result.waitlist.iter().map(|p| json!({
+            "discord_id": p.discord_id,
+            "discord_name": p.discord_name,
+        })).collect::<Vec<_>>(),
         "dry_run": result.dry_run,
         "snapshot_token": result.snapshot_token,
     });
@@ -318,14 +361,13 @@ async fn assign_random(
 ) -> WebResult<Json<Value>> {
     load_tournament_or_404(&state.pool, tournament_id).await?;
 
+    let ids = unassigned_signup_discord_ids(&state.pool, tournament_id).await?;
+    let profiles =
+        super::solo_balance::profiles_with_cache_fallback(&state, tournament_id, &ids).await?;
     let mut shuffler = TimeSeededShuffler::new();
-    let teams_created = assign_random_teams(
-        &state.pool,
-        state.rank_resolver.as_ref(),
-        tournament_id,
-        &mut shuffler,
-    )
-    .await?;
+    let teams_created =
+        assign_random_teams_with_profiles(&state.pool, &profiles, tournament_id, &mut shuffler)
+            .await?;
 
     Ok(Json(
         json!({ "status": "ok", "teams_created": teams_created }),

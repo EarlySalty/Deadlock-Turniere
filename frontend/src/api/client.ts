@@ -49,6 +49,8 @@ import type {
   Preset,
   NewPresetInput,
   PresetUpdateInput,
+  QuickPreset,
+  CaptainPickView,
   Proposal,
   ProposalDetail,
   ProposalEventInput,
@@ -303,6 +305,18 @@ export const removeTournamentCaster = (tournamentId: number, discordId: string) 
   )
 
 // Turnier-Automatik
+export const fetchQuickPresets = () =>
+  request<{ presets: QuickPreset[] }>('/admin/quick-presets')
+
+export const fetchCaptainPick = (tournamentId: number) =>
+  request<CaptainPickView>(`/tournaments/${tournamentId}/captain-pick`)
+
+export const submitCaptainPick = (tournamentId: number, playerKey: string, turnIndex: number) =>
+  request<CaptainPickView>(`/tournaments/${tournamentId}/captain-pick/picks`, {
+    method: 'POST',
+    body: JSON.stringify({ player_key: playerKey, turn_index: turnIndex }),
+  })
+
 export const fetchPresets = () =>
   request<Preset[]>('/admin/presets')
 

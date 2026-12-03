@@ -6,13 +6,19 @@ import { useCreateTournament } from '@/hooks/useTournament'
 import { localInputToIso } from '@/lib/league'
 import { registrationWindowError } from '@/lib/registrationWindow'
 import { AlertCircle, Copy, Trophy } from 'lucide-react'
+import { useQuickPresets } from '@/hooks/usePug'
+import { checkinStartBefore, earliestPresetStart, pugCreatePayload } from '@/lib/pugSettings'
+import type { QuickPreset } from '@/types/tournament'
 import ChoiceCards from './settings/ChoiceCards'
 import GameRulesFields from './settings/GameRulesFields'
+import PresetTiles from './settings/PresetTiles'
 import SpecialSettingsFields from './settings/SpecialSettingsFields'
+import TeamFormationFields from './settings/TeamFormationFields'
 import { CollapsibleSection, SettingsSection, SubHeading } from './settings/SettingsSection'
 import { resolveLobbyPayload, type GameRulesState } from './settings/gameRules'
 import {
   defaultCreateValues,
+  presetCreateValues,
   type CreateFormValues,
   type CreateTemplate,
 } from './settings/createFormValues'
@@ -28,6 +34,7 @@ import {
   FORMAT_OPTIONS,
   GAME_MODE_OPTIONS,
   PRESET_LABELS,
+  TEAM_FORMATION_OPTIONS,
 } from './settings/options'
 import { DEFAULT_REMINDER_OFFSETS, DEFAULT_START_REMINDER_OFFSETS, offsetsOrDefault } from './reminderOffsets'
 
@@ -74,18 +81,52 @@ function gameRulesSummary(rules: GameRulesState): string {
   return `Aktuell: ${mode} · Preset ${PRESET_LABELS[rules.preset]} · ${lobby}`
 }
 
+function presetSummary(preset: QuickPreset, values: CreateFormValues): string {
+  const teams = values.pug.matchFormat === 'single_match' ? 'Einzelmatch' : 'Turnier'
+  const formation = TEAM_FORMATION_OPTIONS.find((option) => option.value === values.pug.teamFormation)?.label ?? ''
+  return `${preset.name}: ${values.teamSize}v${values.teamSize} · ${teams} · ${formation}`
+}
+
 export default function CreateTournamentForm({ template, onCreated }: CreateTournamentFormProps) {
   const [values, setValues] = useState<CreateFormValues>(() => template?.values ?? defaultCreateValues())
   const [dates, setDates] = useState<CreateFormDates>(EMPTY_DATES)
   const [rulesOpen, setRulesOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [customJsonError, setCustomJsonError] = useState('')
   const [dateError, setDateError] = useState('')
   const [templateSource, setTemplateSource] = useState(template?.sourceName ?? null)
+  const [preset, setPreset] = useState<QuickPreset | null>(null)
+  const presetsQuery = useQuickPresets(!template)
   const createMutation = useCreateTournament()
-  const league = values.tournamentFormat === 'league'
+  const singleMatch = values.pug.matchFormat === 'single_match'
+  const league = !singleMatch && values.tournamentFormat === 'league'
 
   const update = (patch: Partial<CreateFormValues>) => setValues((current) => ({ ...current, ...patch }))
-  const updateDates = (patch: Partial<CreateFormDates>) => setDates((current) => ({ ...current, ...patch }))
+  const updateDates = (patch: Partial<CreateFormDates>) => {
+    setDates((current) => {
+      const next = { ...current, ...patch }
+      if (preset && patch.regEnd !== undefined && current.checkinStart === checkinStartBefore(current.regEnd, preset.checkin_lead_minutes)) {
+        next.checkinStart = checkinStartBefore(next.regEnd, preset.checkin_lead_minutes)
+      }
+      return next
+    })
+  }
+
+  const selectPreset = (next: QuickPreset | null) => {
+    setPreset(next)
+    setTemplateSource(null)
+    setDetailsOpen(false)
+    setDateError('')
+    createMutation.reset()
+    if (!next) {
+      setValues(defaultCreateValues())
+      setDates(EMPTY_DATES)
+      return
+    }
+    setValues(presetCreateValues(next))
+    const start = earliestPresetStart(next.checkin_lead_minutes)
+    setDates({ ...EMPTY_DATES, regEnd: start, checkinStart: checkinStartBefore(start, next.checkin_lead_minutes) })
+  }
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -100,17 +141,19 @@ export default function CreateTournamentForm({ template, onCreated }: CreateTour
     }
     setCustomJsonError('')
     const { special, gameRules } = values
+    const tournamentFormat = singleMatch ? 'bracket_only' : values.tournamentFormat
     createMutation.mutate(
       {
         name: values.name.trim(),
         description: values.description.trim() || undefined,
+        preset_id: preset?.id,
         team_size: values.teamSize,
         bench_slots: values.benchSlots,
-        bracket_format: values.bracketFormat,
-        force_tournament_mode: values.tournamentFormat === 'auto' ? undefined : values.tournamentFormat,
+        bracket_format: singleMatch ? 'single_elimination' : values.bracketFormat,
+        force_tournament_mode: tournamentFormat === 'auto' ? undefined : tournamentFormat,
         group_phase_start: league ? localInputToIso(dates.leagueStart) : undefined,
         series_format: league ? undefined : values.seriesFormat,
-        final_series_format: league ? undefined : values.finalSeriesFormat ?? undefined,
+        final_series_format: league || singleMatch ? undefined : values.finalSeriesFormat ?? undefined,
         registration_start: localInputToIso(dates.regStart),
         registration_end: localInputToIso(dates.regEnd),
         checkin_start: localInputToIso(dates.checkinStart),
@@ -124,22 +167,58 @@ export default function CreateTournamentForm({ template, onCreated }: CreateTour
         require_steam_link: special.requireSteamLink ?? false,
         min_rank: special.minRank ?? null,
         exclude_from_leaderboard: special.excludeFromLeaderboard,
-        reminder_offsets: offsetsOrDefault(values.reminderOffsets, DEFAULT_REMINDER_OFFSETS),
-        start_reminder_offsets: offsetsOrDefault(values.startReminderOffsets, DEFAULT_START_REMINDER_OFFSETS),
+        reminder_offsets: preset ? values.reminderOffsets : offsetsOrDefault(values.reminderOffsets, DEFAULT_REMINDER_OFFSETS),
+        start_reminder_offsets: preset ? values.startReminderOffsets : offsetsOrDefault(values.startReminderOffsets, DEFAULT_START_REMINDER_OFFSETS),
         match_objective: gameRules.matchObjective,
         no_show_grace_minutes: special.noShowGrace,
         rules: values.rules.trim() || undefined,
+        ...pugCreatePayload(values.pug),
       },
       {
         onSuccess: (tournament) => {
           setValues(defaultCreateValues())
           setDates(EMPTY_DATES)
           setTemplateSource(null)
+          setPreset(null)
           onCreated?.(tournament)
         },
       },
     )
   }
+
+  const ablauf = (
+    <div className="space-y-4">
+      <SubHeading>Ablauf</SubHeading>
+      {!singleMatch && (
+        <ChoiceCards
+          name="create-tournament-format"
+          legend="Turniermodus"
+          options={FORMAT_OPTIONS}
+          value={values.tournamentFormat}
+          onChange={(tournamentFormat) => update({ tournamentFormat })}
+        />
+      )}
+      <MatchFormatFields idPrefix="create" value={values} onChange={update} league={league} singleMatch={singleMatch} />
+    </div>
+  )
+
+  const teamFormation = (
+    <TeamFormationFields
+      idPrefix="create"
+      pug={values.pug}
+      special={values.special}
+      onPugChange={(pug) => update({ pug })}
+      onSpecialChange={(special) => update({ special })}
+    />
+  )
+
+  const special = (
+    <SpecialSettingsFields
+      idPrefix="create"
+      value={values.special}
+      onChange={(next) => update({ special: next })}
+    />
+  )
 
   return (
     <Card className="sm:p-7">
@@ -147,6 +226,16 @@ export default function CreateTournamentForm({ template, onCreated }: CreateTour
         <Trophy size={20} className="text-primary" />
         <h2 className="text-lg font-semibold text-foreground">Name, Termine und Format</h2>
       </div>
+
+      {!template && (
+        <PresetTiles
+          presets={presetsQuery.data ?? []}
+          loading={presetsQuery.isLoading}
+          failed={presetsQuery.isError}
+          selectedId={preset?.id ?? null}
+          onSelect={selectPreset}
+        />
+      )}
 
       {templateSource && (
         <div className="mb-5 flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm text-foreground">
@@ -159,36 +248,55 @@ export default function CreateTournamentForm({ template, onCreated }: CreateTour
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
-        <SettingsSection
-          title="Standard-Einstellungen"
-          description="Das Wichtigste für jedes Turnier: Name, Ablauf, Termine und Erinnerungen."
-        >
-          <BasicsFields idPrefix="create" value={values} onChange={update} required />
-          <div className="space-y-4">
-            <SubHeading>Ablauf</SubHeading>
-            <ChoiceCards
-              name="create-tournament-format"
-              legend="Turniermodus"
-              options={FORMAT_OPTIONS}
-              value={values.tournamentFormat}
-              onChange={(tournamentFormat) => update({ tournamentFormat })}
-            />
-            <MatchFormatFields idPrefix="create" value={values} onChange={update} league={league} />
-          </div>
-          <DateFields idPrefix="create" entries={dateEntries(dates, updateDates, league)} />
-          <ReminderFields idPrefix="create" value={values} onChange={update} />
-        </SettingsSection>
+        {preset ? (
+          <>
+            <SettingsSection
+              title="Name und Termine"
+              description="Alles Weitere kommt aus der Vorlage. Check-in und Erinnerungen richten sich nach dem Start."
+            >
+              <BasicsFields idPrefix="create" value={values} onChange={update} required />
+              <DateFields idPrefix="create" entries={dateEntries(dates, updateDates, league)} />
+            </SettingsSection>
+            <CollapsibleSection
+              title="Details anpassen"
+              description="Jeder Wert der Vorlage lässt sich für dieses Turnier ändern."
+              summary={presetSummary(preset, values)}
+              open={detailsOpen}
+              onToggle={setDetailsOpen}
+            >
+              {teamFormation}
+              {ablauf}
+              <ReminderFields idPrefix="create" value={values} onChange={update} />
+              {special}
+            </CollapsibleSection>
+          </>
+        ) : (
+          <>
+            <SettingsSection
+              title="Standard-Einstellungen"
+              description="Das Wichtigste für jedes Turnier: Name, Ablauf, Termine und Erinnerungen."
+            >
+              <BasicsFields idPrefix="create" value={values} onChange={update} required />
+              {ablauf}
+              <DateFields idPrefix="create" entries={dateEntries(dates, updateDates, league)} />
+              <ReminderFields idPrefix="create" value={values} onChange={update} />
+            </SettingsSection>
 
-        <SettingsSection
-          title="Spezielle Einstellungen"
-          description="Nur ändern, wenn das Turnier von den üblichen Regeln abweicht."
-        >
-          <SpecialSettingsFields
-            idPrefix="create"
-            value={values.special}
-            onChange={(special) => update({ special })}
-          />
-        </SettingsSection>
+            <SettingsSection
+              title="Teambildung und Format"
+              description="Wie die Teams entstehen und ob ein Bracket oder ein einzelnes Match gespielt wird."
+            >
+              {teamFormation}
+            </SettingsSection>
+
+            <SettingsSection
+              title="Spezielle Einstellungen"
+              description="Nur ändern, wenn das Turnier von den üblichen Regeln abweicht."
+            >
+              {special}
+            </SettingsSection>
+          </>
+        )}
 
         <CollapsibleSection
           title="Spielregeln"

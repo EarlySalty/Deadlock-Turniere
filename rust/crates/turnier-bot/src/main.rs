@@ -18,7 +18,8 @@ use turnier_config::{Config, ConfigArgs, ConfigMode, CONFIG_ANCHOR};
 use turnier_discord::{BrokerClient, DiscordNotifier};
 use turnier_scheduler::{start_scheduler, Scheduler};
 
-const REQUIRED_CENTRAL_DRAFT_MIGRATIONS: [i64; 2] = [2_026_071_610, 20_261_202_160_000];
+const REQUIRED_CENTRAL_DRAFT_MIGRATIONS: [i64; 3] =
+    [2_026_071_610, 20_261_202_160_000, 20_261_202_170_000];
 
 fn missing_required_draft_migrations(applied: &[i64]) -> Vec<i64> {
     REQUIRED_CENTRAL_DRAFT_MIGRATIONS
@@ -108,6 +109,7 @@ async fn main() -> anyhow::Result<()> {
     spawn_substitute_sweep_worker(state.clone());
     spawn_scrim_operational_worker(state.clone());
     spawn_scrim_lobby_worker(state.clone());
+    turnier_api::captain_pick::spawn_captain_pick_worker(state.clone());
     turnier_api::observer::spawn_observer_worker(state);
 
     axum::serve(
@@ -208,17 +210,17 @@ mod tests {
     fn fehlende_zentrale_draft_migration_wird_gemeldet() {
         assert_eq!(
             missing_required_draft_migrations(&[]),
-            vec![2_026_071_610, 20_261_202_160_000]
+            vec![2_026_071_610, 20_261_202_160_000, 20_261_202_170_000]
         );
         assert_eq!(
-            missing_required_draft_migrations(&[2_026_071_610]),
-            vec![20_261_202_160_000]
+            missing_required_draft_migrations(&[2_026_071_610, 20_261_202_160_000]),
+            vec![20_261_202_170_000]
         );
         assert_eq!(
-            missing_required_draft_migrations(&[20_261_202_160_000]),
+            missing_required_draft_migrations(&[20_261_202_160_000, 20_261_202_170_000]),
             vec![2_026_071_610]
         );
-        assert!(missing_required_draft_migrations(&[2_026_071_610, 20_261_202_160_000]).is_empty());
+        assert!(missing_required_draft_migrations(&REQUIRED_CENTRAL_DRAFT_MIGRATIONS).is_empty());
     }
 
     #[tokio::test]

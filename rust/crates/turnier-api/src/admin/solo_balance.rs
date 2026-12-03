@@ -142,18 +142,31 @@ async fn refreshed_profiles(
 ) -> WebResult<HashMap<String, RankProfile>> {
     let ids: Vec<i64> = sqlx::query_scalar("SELECT discord_id FROM turnier.tournament_signups WHERE tournament_id = $1 ORDER BY signed_up_at, id")
         .bind(tournament_id).fetch_all(&state.pool).await?;
-    state
-        .rank_resolver
-        .rank_profiles(
-            &ids.into_iter()
-                .map(db::discord_id_to_string)
-                .collect::<Vec<_>>(),
-        )
-        .await
-        .map_err(|_| {
-            tracing::warn!(tournament_id, "Solo balance rank refresh failed");
-            WebError::internal("Ränge konnten nicht geladen werden. Bitte erneut versuchen.")
-        })
+    let ids: Vec<String> = ids.into_iter().map(db::discord_id_to_string).collect();
+    profiles_with_cache_fallback(state, tournament_id, &ids).await
+}
+
+pub(crate) async fn profiles_with_cache_fallback(
+    state: &AppState,
+    tournament_id: i64,
+    ids: &[String],
+) -> WebResult<HashMap<String, RankProfile>> {
+    match state.rank_resolver.rank_profiles(ids).await {
+        Ok(profiles) => Ok(profiles),
+        Err(error) => {
+            tracing::warn!(tournament_id, error = %error, "Live rank refresh failed, using cached ranks");
+            state
+                .rank_resolver
+                .cached_rank_profiles(ids)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(tournament_id, error = %error, "Cached rank lookup failed");
+                    WebError::internal(
+                        "Ränge konnten nicht geladen werden. Bitte erneut versuchen.",
+                    )
+                })
+        }
+    }
 }
 
 async fn preview(
@@ -218,12 +231,17 @@ async fn load_inputs(conn: &mut PgConnection, tournament_id: i64) -> WebResult<I
         ));
     }
     let is_test: bool = tournament.get("is_test");
-    let signups: Vec<Signup> = sqlx::query_as(
-        "WITH previous AS (SELECT r.tournament_id FROM turnier.solo_balance_runs r JOIN turnier.tournaments t ON t.id = r.tournament_id WHERE r.tournament_id != $1 AND t.is_test = $2 ORDER BY r.balanced_at DESC, r.tournament_id DESC LIMIT 1)
-         SELECT s.id, s.discord_id, s.discord_name, s.steam_id, s.team_id, s.signed_up_at,
-         EXISTS (SELECT 1 FROM turnier.solo_balance_waitlist w JOIN previous p ON p.tournament_id = w.tournament_id JOIN turnier.tournament_signups old ON old.id = w.signup_id WHERE w.discord_id = s.discord_id AND old.team_id IS NULL AND NOT EXISTS (SELECT 1 FROM turnier.team_members tm JOIN turnier.teams t ON t.id = tm.team_id WHERE t.tournament_id = w.tournament_id AND tm.discord_id = w.discord_id)) AS priority
-         FROM turnier.tournament_signups s WHERE s.tournament_id = $1 ORDER BY s.signed_up_at, s.id")
-        .bind(tournament_id).bind(is_test).fetch_all(&mut *conn).await?;
+    let priority = turnier_engine::previous_waitlist_priority(conn, tournament_id, is_test).await?;
+    let mut signups: Vec<Signup> = sqlx::query_as(
+        "SELECT id, discord_id, discord_name, steam_id, team_id, signed_up_at, FALSE AS priority \
+         FROM turnier.tournament_signups WHERE tournament_id = $1 ORDER BY signed_up_at, id",
+    )
+    .bind(tournament_id)
+    .fetch_all(conn)
+    .await?;
+    for signup in &mut signups {
+        signup.priority = priority.contains(&signup.discord_id);
+    }
     if signups.iter().any(|signup| {
         signup
             .team_id
@@ -241,7 +259,7 @@ async fn load_inputs(conn: &mut PgConnection, tournament_id: i64) -> WebResult<I
     })
 }
 
-fn profile_score(profile: &RankProfile) -> i64 {
+pub(crate) fn profile_score(profile: &RankProfile) -> i64 {
     let tier = profile.rank_tier.or_else(|| {
         profile
             .rank
@@ -346,6 +364,7 @@ async fn apply(
     let profiles = refreshed_profiles(&state, tournament_id).await?;
     let mut tx = state.pool.begin().await?;
     crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     sqlx::query("LOCK TABLE turnier.teams, turnier.team_members, turnier.tournament_signups IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
     let inputs = load_inputs(&mut tx, tournament_id).await?;
     let dto = build_preview(&inputs, &profiles, Some(body.team_count))?;

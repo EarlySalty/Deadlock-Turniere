@@ -185,6 +185,7 @@ pub async fn finalize_checkin_and_advance(
             expected_snapshot_token: Some(&preview.snapshot_token),
             advance_to_group_phase: true,
             fill_from_solos: true,
+            ..Default::default()
         },
     )
     .await

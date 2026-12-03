@@ -3,6 +3,8 @@ import type { SeriesFormat } from './createFormValues'
 import type {
   BracketFormat,
   InviteMode,
+  MatchFormat,
+  TeamFormation,
   LobbySettingsPreset,
   TournamentGameMode,
   TournamentMode,
@@ -93,7 +95,45 @@ export const INVITE_MODE_OPTIONS: Choice<InviteMode>[] = [
   {
     value: 'solo_only',
     label: 'Nur Solo-Anmeldung (PUG)',
-    description: 'Spieler melden sich nur einzeln an. Teams gründen, beitreten, bewerben und einladen ist aus. Das Orga-Team baut die Teams im Team-Builder, und beim Check-in-Abschluss entstehen keine automatischen Teams. Das Turnier startet erst, wenn ihr den Check-in abschließt.',
+    description: 'Spieler melden sich nur einzeln an. Teams gründen, beitreten, bewerben und einladen ist aus. Wie die Teams entstehen, legt die Teambildung fest. Das Turnier startet erst, wenn ihr den Check-in abschließt.',
+  },
+]
+
+export const TEAM_FORMATION_OPTIONS: Choice<TeamFormation>[] = [
+  {
+    value: 'auto',
+    label: 'Automatisch',
+    description: 'Spieler melden sich einzeln an. Beim Check-in-Abschluss verteilt der Bot alle Eingecheckten nach Rang auf ausgeglichene Teams. Im Team-Builder kannst du danach noch tauschen.',
+  },
+  {
+    value: 'captain_pick',
+    label: 'Captain-Pick',
+    description: 'Die ranghöchsten Eingecheckten werden Captains und wählen abwechselnd ihre Spieler, auf der Website oder in Discord. Läuft die Zeit ab, wählt der Bot den Spieler, der die Teams am besten ausgleicht.',
+  },
+  {
+    value: 'players',
+    label: 'Spieler bilden Teams',
+    description: 'Spieler gründen Teams, treten bei und laden ein. Wer allein angemeldet ist, kann beim Check-in-Abschluss Lücken füllen.',
+  },
+  {
+    value: 'orga',
+    label: 'Orga baut die Teams',
+    description: 'Spieler melden sich einzeln an, ihr stellt die Teams im Team-Builder zusammen oder gleicht sie unter „Check-in“ aus.',
+  },
+]
+
+export const PLAYER_INVITE_MODE_OPTIONS: Choice<InviteMode>[] = INVITE_MODE_OPTIONS.filter((option) => option.value !== 'solo_only')
+
+export const MATCH_FORMAT_OPTIONS: Choice<MatchFormat>[] = [
+  {
+    value: 'tournament',
+    label: 'Turnier',
+    description: 'Mehrere Teams, Bracket oder Gruppenphase wie unter „Turniermodus“ eingestellt.',
+  },
+  {
+    value: 'single_match',
+    label: 'Einzelmatch',
+    description: 'Genau zwei Teams, ein Match, eine Lobby. Es gibt kein Bracket.',
   },
 ]
 

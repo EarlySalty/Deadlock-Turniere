@@ -121,6 +121,7 @@ async fn create_team(
 
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let name_key = turnier_engine::name_key(&name);
 
@@ -301,6 +302,7 @@ async fn accept_application(
 ) -> WebResult<Json<Value>> {
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team_size: i64 = tournament.get("team_size");
     let target_team = load_team_or_404(&mut *tx, tournament_id, team_id).await?;
@@ -488,6 +490,7 @@ async fn delete_team(
 ) -> WebResult<Json<Value>> {
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team = load_team_or_404(&mut *tx, tournament_id, team_id).await?;
     let team_name: String = team.get("name");
@@ -568,6 +571,7 @@ async fn change_captain(
 
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team_size: i64 = tournament.try_get("team_size")?;
     let team = load_team_or_404(&mut *tx, tournament_id, team_id).await?;
@@ -680,6 +684,7 @@ async fn remove_member(
 ) -> WebResult<Json<Team>> {
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team_size: i64 = tournament.try_get("team_size")?;
     let team = load_team_or_404(&mut *tx, tournament_id, team_id).await?;
@@ -740,6 +745,7 @@ async fn update_member_lineup(
     let discord_id_i64 = db::parse_participant_id(&discord_id)?;
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team_size: i64 = tournament.try_get("team_size")?;
     let bench_slots: i64 = tournament.try_get("bench_slots")?;
@@ -826,6 +832,7 @@ async fn move_member(
 
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team_size: i64 = tournament.get("team_size");
     let bench_slots: i64 = tournament.try_get("bench_slots")?;
@@ -926,6 +933,7 @@ async fn assign_signup(
 
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(tournament.try_get("status")?)?;
     let team_size: i64 = tournament.get("team_size");
     let bench_slots: i64 = tournament.try_get("bench_slots")?;
@@ -1047,6 +1055,7 @@ async fn add_member(
 
     let mut tx = state.pool.begin().await?;
     let tournament = crate::public::helpers::lock_tournament_row(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     let status: TournamentStatus = tournament.try_get("status")?;
     if !status.is_match_phase() {
         return Err(WebError::bad_request(
@@ -1167,6 +1176,7 @@ async fn delete_signup(
 ) -> WebResult<Json<TournamentSignup>> {
     let mut tx = state.pool.begin().await?;
     let status = crate::public::helpers::lock_tournament_status(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     ensure_participant_management_allowed(status)?;
 
     let signup = sqlx::query(
@@ -1233,6 +1243,7 @@ async fn add_signup_by_name(
         crate::public::helpers::participant_name(body.name.as_deref().unwrap_or(""))?.to_string();
     let mut tx = state.pool.begin().await?;
     let status = crate::public::helpers::lock_tournament_status(&mut tx, tournament_id).await?;
+    turnier_engine::ensure_no_pick_session(&mut tx, tournament_id).await?;
     if !status.registration_window_open() {
         return Err(WebError::bad_request(
             "Spieler können nur während Anmeldung und Check-in hinzugefügt werden",
