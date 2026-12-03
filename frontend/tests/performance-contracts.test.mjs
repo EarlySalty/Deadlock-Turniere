@@ -49,7 +49,7 @@ test('öffentliche Turnierdetails vermeiden N+1-Mitglieds- und Bewerbungsabfrage
   assert.ok(teamLoader.includes('pending_team_ids'))
   assert.ok(teamLoader.includes('members_by_team.remove(&t.id)'))
   assert.ok(!teamLoader.includes('load_member_rows(pool, t.id).await?'))
-  assert.ok(helpers.includes('tm.team_id = ANY($1) ORDER BY tm.team_id, tm.joined_at'))
+  assert.ok(helpers.includes('tm.team_id = ANY($1) ORDER BY tm.team_id, tm.is_bench, tm.joined_at, tm.id'))
   assert.ok(routes.includes('tokio::try_join!'))
 })
 

@@ -226,10 +226,12 @@ macro_rules! member_select {
     };
 }
 
-const MEMBER_SELECT: &str = member_select!("WHERE tm.team_id = $1 ORDER BY tm.is_bench, tm.joined_at, tm.id");
+const MEMBER_SELECT: &str =
+    member_select!("WHERE tm.team_id = $1 ORDER BY tm.is_bench, tm.joined_at, tm.id");
 
-const MEMBER_SELECT_BATCH: &str =
-    member_select!("WHERE tm.team_id = ANY($1) ORDER BY tm.team_id, tm.is_bench, tm.joined_at, tm.id");
+const MEMBER_SELECT_BATCH: &str = member_select!(
+    "WHERE tm.team_id = ANY($1) ORDER BY tm.team_id, tm.is_bench, tm.joined_at, tm.id"
+);
 
 /// Eine angereicherte Member-Zeile (Namens-Kandidaten + Rangfelder).
 struct MemberRow {

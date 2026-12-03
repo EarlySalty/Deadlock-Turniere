@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use turnier_core::{
-    is_guest_participant, BracketFormat, BracketMatch, BracketType, Group, MatchStatus,
+    is_guest_participant, BracketFormat, BracketType, MatchStatus, PublicBracketMatch, PublicGroup,
     RecruitmentStatus, Tournament, TournamentGameMode, TournamentMode, TournamentStatus,
 };
 
@@ -528,7 +528,7 @@ fn resolve(names: &HashMap<i64, String>, team_id: Option<i64>) -> Option<String>
     })
 }
 
-fn match_summary(names: &HashMap<i64, String>, m: BracketMatch) -> MatchSummary {
+fn match_summary(names: &HashMap<i64, String>, m: PublicBracketMatch) -> MatchSummary {
     MatchSummary {
         id: m.id,
         round: m.round,
@@ -546,7 +546,7 @@ fn match_summary(names: &HashMap<i64, String>, m: BracketMatch) -> MatchSummary 
     }
 }
 
-async fn with_series(state: &AppState, mut m: BracketMatch) -> WebResult<BracketMatch> {
+async fn with_series(state: &AppState, mut m: PublicBracketMatch) -> WebResult<PublicBracketMatch> {
     let games = turnier_match::series::get_series_games(&state.pool, m.id).await?;
     let wins = |slot| games.iter().filter(|g| g.winner_team == Some(slot)).count() as i64;
     m.series_wins_team1 = wins(1);
@@ -644,7 +644,7 @@ fn derived_rounds(team_ids: &[i64], games: &[(i64, i64, i64)]) -> HashMap<i64, i
     rounds
 }
 
-fn group_games(names: &HashMap<i64, String>, group: &Group) -> Vec<GroupGame> {
+fn group_games(names: &HashMap<i64, String>, group: &PublicGroup) -> Vec<GroupGame> {
     let mut seeded: Vec<(i64, i64)> = group.teams.iter().map(|t| (t.id, t.team_id)).collect();
     seeded.sort_unstable();
     let team_ids: Vec<i64> = seeded.into_iter().map(|(_, team_id)| team_id).collect();
@@ -672,7 +672,11 @@ fn group_games(names: &HashMap<i64, String>, group: &Group) -> Vec<GroupGame> {
     games
 }
 
-fn group_summary(names: &HashMap<i64, String>, mut group: Group, league: bool) -> GroupSummary {
+fn group_summary(
+    names: &HashMap<i64, String>,
+    mut group: PublicGroup,
+    league: bool,
+) -> GroupSummary {
     let matches = group_games(names, &group);
     if !league {
         group.teams.sort_by(|a, b| {
@@ -812,19 +816,19 @@ mod tests {
             wins,
             losses: 0,
             points,
+            seed_tiebreak: false,
         }
     }
 
-    fn group_match(id: i64, team1_id: i64, team2_id: i64) -> turnier_core::GroupMatch {
-        turnier_core::GroupMatch {
+    fn group_match(id: i64, team1_id: i64, team2_id: i64) -> turnier_core::PublicGroupMatch {
+        turnier_core::PublicGroupMatch {
             id,
             group_id: 1,
             team1_id,
             team2_id,
             winner_id: None,
             status: MatchStatus::Pending,
-            steam_party_id: None,
-            party_code: None,
+            lobby: turnier_core::NoLobbyAccess {},
             deadlock_match_id: None,
             match_duration_s: None,
             match_stats: None,
@@ -835,8 +839,8 @@ mod tests {
         }
     }
 
-    fn group(matches: Vec<turnier_core::GroupMatch>) -> Group {
-        Group {
+    fn group(matches: Vec<turnier_core::PublicGroupMatch>) -> PublicGroup {
+        PublicGroup {
             id: 1,
             tournament_id: 1,
             name: "A".to_string(),
