@@ -106,7 +106,7 @@ async function mockAntwort<T>(
     return antwort(mockRematch(code))
   }
   if (rest[0] === 'lobby' && rest[1] === 'retry' && method === 'POST') {
-    mockLobbyRetry(code, viewerId)
+    mockLobbyRetry(code, claim, viewerId)
     return antwort(mockZustand(code, viewerId, claim))
   }
   throw new DraftMockFehler(404, 'Diese Draft-Route gibt es im Mock nicht')

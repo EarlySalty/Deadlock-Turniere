@@ -383,6 +383,7 @@ function Endbild({
   rematchFehler,
   onRetry,
   retryLaeuft,
+  retryFehler,
 }: {
   zustand: DraftRaumZustand
   splashQuellen: Map<string, string>
@@ -391,6 +392,7 @@ function Endbild({
   rematchFehler: string | null
   onRetry: () => void
   retryLaeuft: boolean
+  retryFehler: string | null
 }) {
   const banne = zustand.actions.filter((a) => a.action_type === 'ban')
   const picks1 = zustand.actions.filter((a) => a.action_type === 'pick' && a.team_slot === 1)
@@ -451,11 +453,13 @@ function Endbild({
 
         <LobbyBox
           lobby={zustand.lobby}
-          kannAnfordern={
+          captainsBereit={
             zustand.team1.claimed && zustand.team1.ready && zustand.team2.claimed && zustand.team2.ready
           }
+          istCaptain={zustand.you.team !== null}
           onRetry={onRetry}
           retryLaeuft={retryLaeuft}
+          retryFehler={retryFehler}
         />
 
         <div className="flex w-full flex-col items-center gap-8 lg:flex-row lg:items-start lg:justify-center">
@@ -683,6 +687,13 @@ export default function DraftBoard() {
               }
               onRetry={() => wiederholung.mutate({})}
               retryLaeuft={wiederholung.isPending}
+              retryFehler={
+                wiederholung.isError
+                  ? wiederholung.error instanceof Error
+                    ? wiederholung.error.message
+                    : 'Unbekannter Fehler'
+                  : null
+              }
             />
           </motion.div>
         )}

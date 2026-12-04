@@ -2,32 +2,56 @@ import { motion } from 'framer-motion'
 import type { DraftLobbyInfo } from '@/types/draft'
 import KopierKnopf from './KopierKnopf'
 
+function RetryFehler({ fehler }: { fehler: string | null }) {
+  if (!fehler) return null
+  return (
+    <span role="alert" className="max-w-sm text-center text-xs text-(--draft-rot)">
+      Lobby konnte nicht angefordert werden: {fehler}
+    </span>
+  )
+}
+
+function CaptainHinweis() {
+  return <span className="text-xs text-white/50">Ein Captain erstellt die Lobby.</span>
+}
+
 export default function LobbyBox({
   lobby,
-  kannAnfordern,
+  captainsBereit,
+  istCaptain,
   onRetry,
   retryLaeuft,
+  retryFehler,
 }: {
   lobby: DraftLobbyInfo
-  kannAnfordern: boolean
+  captainsBereit: boolean
+  istCaptain: boolean
   onRetry: () => void
   retryLaeuft: boolean
+  retryFehler: string | null
 }) {
   if (lobby.status === 'keine') {
-    if (!kannAnfordern) return null
+    if (!captainsBereit) return null
     return (
       <div className="flex flex-col items-center gap-3 rounded-xl border border-(--draft-gold)/30 bg-(--draft-gold)/[0.05] px-6 py-4">
-        <span className="text-xs text-white/60">
-          Die Steam-Lobby entsteht erst auf Klick eines Captains.
-        </span>
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={retryLaeuft}
-          className="rounded-lg border border-(--draft-gold)/40 px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/80 transition-colors hover:text-white disabled:opacity-50"
-        >
-          Lobby erstellen
-        </button>
+        {istCaptain ? (
+          <>
+            <span className="text-xs text-white/60">
+              Die Steam-Lobby entsteht erst auf Klick eines Captains.
+            </span>
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={retryLaeuft}
+              className="rounded-lg border border-(--draft-gold)/40 px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/80 transition-colors hover:text-white disabled:opacity-50"
+            >
+              Lobby erstellen
+            </button>
+            <RetryFehler fehler={retryFehler} />
+          </>
+        ) : (
+          <CaptainHinweis />
+        )}
       </div>
     )
   }
@@ -49,14 +73,21 @@ export default function LobbyBox({
         <span className="text-xs text-(--draft-rot)">
           Lobby konnte nicht erstellt werden, bitte selbst anlegen
         </span>
-        <button
-          type="button"
-          onClick={onRetry}
-          disabled={retryLaeuft}
-          className="rounded-lg border border-white/15 px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/70 transition-colors hover:text-white disabled:opacity-50"
-        >
-          Erneut versuchen
-        </button>
+        {istCaptain ? (
+          <>
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={retryLaeuft}
+              className="rounded-lg border border-white/15 px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/70 transition-colors hover:text-white disabled:opacity-50"
+            >
+              Erneut versuchen
+            </button>
+            <RetryFehler fehler={retryFehler} />
+          </>
+        ) : (
+          <CaptainHinweis />
+        )}
       </div>
     )
   }

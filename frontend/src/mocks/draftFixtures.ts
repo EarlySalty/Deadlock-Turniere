@@ -397,10 +397,19 @@ export function mockRematch(code: string): DraftRaumCode {
   return { code: neu.code }
 }
 
-export function mockLobbyRetry(code: string, viewer: string | null): void {
+export function mockLobbyRetry(code: string, token: string | null, viewer: string | null): void {
   const raum = fortschreiben(code, viewer)
-  if (raum.lobbyStatus !== 'fehler' && raum.lobbyStatus !== 'keine')
-    throw new DraftMockFehler(409, 'Die Lobby läuft bereits')
+  if (!token || teamVonToken(raum, token) === null)
+    throw new DraftMockFehler(403, 'Du bist in diesem Draft kein Captain')
+  if (raum.lobbyStatus === 'angefordert') return
+  const captainsBereit =
+    raum.phase === 'abgeschlossen' &&
+    raum.team1Viewer !== null &&
+    raum.team2Viewer !== null &&
+    raum.team1Ready &&
+    raum.team2Ready
+  if (raum.lobbyStatus !== 'fehler' && !(raum.lobbyStatus === 'keine' && captainsBereit))
+    throw new DraftMockFehler(409, 'Dieser Draft läuft bereits')
   raum.lobbyStatus = 'angefordert'
   raum.lobbyRequestedAt = Date.now()
   raum.lobbyError = null
