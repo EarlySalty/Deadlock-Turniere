@@ -22,4 +22,9 @@ Also lifted by `npm audit fix`: zod 4.3.6 to 4.6.7 (high advisory, no GitHub ale
 - Frontend: `npm run build` ok, `npm run lint` ok, `npm test` 115 passed, 0 failed.
 - Built CSS is byte-identical to an origin/main build and to the live `index-pIECJODb.css`.
 - Moli: `vite preview` of the new build against the live backend (prefix-stripping proxy). /turnier/, /turnier/17 (bracket tab) and /turnier/rangliste render with live data. The /turnier/17 screenshot is pixel-identical to an origin/main build under the same Moli flags.
-- Rust: workspace clippy with `-D warnings` clean; test counts in EVIDENCE.md.
+- Rust: workspace clippy with `-D warnings` clean. `cargo test --workspace --no-fail-fast`: 399 passed, 83 failed, 2 ignored, identical counts and failure set on the origin/main baseline 1537140 (all failures are DB tests that need the central test pool).
+
+## Acceptance
+
+- GitHub Dependabot open alerts on main: 0, checked with the alerts API after the merge.
+- Live: release 02473d6 via local-releases/02473d6.../preflight.sh and the drop-in; turnier-bot exe sha256 b64b7353... under dl-infisical-env, no error journal lines after restart, `/turnier/` serves index-IkuIsTfm.js, `/turnier/api/tournaments` returns 200, a Moli screenshot of /turnier/ shows the live tournament list.
