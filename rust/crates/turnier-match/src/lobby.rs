@@ -328,7 +328,11 @@ impl MatchManager {
             .create_lobby_locked(kind, tournament_id, match_id, source)
             .await;
         lock.release().await;
-        result
+        result?.ok_or_else(|| {
+            SteamTaskError::state(
+                "Die Lobby-Erstellung wurde nach früheren Fehlschlägen zurückgestellt",
+            )
+        })
     }
 
     pub(crate) async fn auto_create_lobby_for_match(
@@ -359,21 +363,32 @@ impl MatchManager {
         tournament_id: i64,
         match_id: i64,
     ) -> SteamTaskResult<Option<Value>> {
-        let history = lobby_attempts::recent_for_match(&self.pool, kind, match_id).await?;
-        let decision = lobby_attempts::auto_decision(&history, turnier_core::now_utc());
-        if decision != AutoDecision::Allowed {
-            tracing::info!(
-                tournament_id,
-                match_id,
-                match_kind = kind.as_str(),
-                decision = ?decision,
-                "Auto-Lobby zurückgestellt"
-            );
+        if !self.auto_allowed(kind, tournament_id, match_id).await? {
             return Ok(None);
         }
         self.create_lobby_locked(kind, tournament_id, match_id, AUTO_SOURCE)
             .await
-            .map(Some)
+    }
+
+    async fn auto_allowed(
+        &self,
+        kind: MatchKind,
+        tournament_id: i64,
+        match_id: i64,
+    ) -> SteamTaskResult<bool> {
+        let history = lobby_attempts::recent_for_match(&self.pool, kind, match_id).await?;
+        let decision = lobby_attempts::auto_decision(&history, turnier_core::now_utc());
+        if decision == AutoDecision::Allowed {
+            return Ok(true);
+        }
+        tracing::info!(
+            tournament_id,
+            match_id,
+            match_kind = kind.as_str(),
+            decision = ?decision,
+            "Auto-Lobby zurückgestellt"
+        );
+        Ok(false)
     }
 
     async fn create_lobby_locked(
@@ -382,7 +397,7 @@ impl MatchManager {
         tournament_id: i64,
         match_id: i64,
         source: &str,
-    ) -> SteamTaskResult<Value> {
+    ) -> SteamTaskResult<Option<Value>> {
         let m = repo::get_match(&self.pool, kind, tournament_id, match_id).await?;
         require_match_ready_for_lobby(&m)?;
         self.ensure_no_duplicate_lobby_request(kind, match_id, &m)
@@ -433,6 +448,11 @@ impl MatchManager {
         {
             Some((task_id, value)) => (task_id, value, AttemptOutcome::Adopted),
             None => {
+                if source == AUTO_SOURCE
+                    && !self.auto_allowed(kind, tournament_id, match_id).await?
+                {
+                    return Ok(None);
+                }
                 let (task_id, value) = self
                     .request_new_lobby(
                         &attempt,
@@ -483,7 +503,7 @@ impl MatchManager {
             "discord_channel_id".into(),
             discord_channel_id.map(Value::String).unwrap_or(Value::Null),
         );
-        Ok(Value::Object(out))
+        Ok(Some(Value::Object(out)))
     }
 
     pub async fn deliver_lobby_code(
