@@ -9,3 +9,7 @@ fix/turniere-closeout-05-format 4f0099d
 fix/turniere-public-lobby-code-20261128 4e62298
 integrate/turniere-bench-matchlist-20261129 68573fa
 sicherung/turniere-closeout-01-wip-20261126 12d03a3
+feat/turniere-closeout-03-draft-r2 ancestor-of-main
+feat/turniere-backlog-20261204 merged-as-cec3ed5
+chore/turniere-deps-20261204 merged-as-10e056d
+dependabot/npm_and_yarn PR #30-#33 branches applied-in-10e056d
