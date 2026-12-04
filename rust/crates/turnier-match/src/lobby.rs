@@ -15,7 +15,7 @@ use turnier_discord::{NotificationEvent, PlayerStat};
 
 use crate::error::{SteamTaskError, SteamTaskResult};
 use crate::kind::MatchKind;
-use crate::lobby_attempts::{self, AttemptOutcome};
+use crate::lobby_attempts::{self, AttemptOutcome, AutoDecision};
 use crate::lobby_lock::LobbyLock;
 use crate::modes::{self, resolve_match_objective};
 use crate::presets;
@@ -272,7 +272,10 @@ impl MatchManager {
                     "tournament_id": tournament_id,
                     "match_id": match_id,
                 }),
-                self.bridge_settings.convars_timeout_seconds as f64,
+                self.scaled_timeout_seconds(
+                    self.bridge_settings.convars_timeout_seconds,
+                    normalized.len(),
+                ),
             )
             .await?;
         let mut out = as_object(result);
@@ -326,6 +329,51 @@ impl MatchManager {
             .await;
         lock.release().await;
         result
+    }
+
+    pub(crate) async fn auto_create_lobby_for_match(
+        &self,
+        kind: MatchKind,
+        tournament_id: i64,
+        match_id: i64,
+    ) -> SteamTaskResult<Option<Value>> {
+        let Some(lock) = LobbyLock::try_acquire(&self.pool, kind, match_id).await? else {
+            tracing::info!(
+                tournament_id,
+                match_id,
+                match_kind = kind.as_str(),
+                "Auto-Lobby zurückgestellt, für das Match läuft schon eine Erstellung"
+            );
+            return Ok(None);
+        };
+        let result = self
+            .auto_create_lobby_locked(kind, tournament_id, match_id)
+            .await;
+        lock.release().await;
+        result
+    }
+
+    async fn auto_create_lobby_locked(
+        &self,
+        kind: MatchKind,
+        tournament_id: i64,
+        match_id: i64,
+    ) -> SteamTaskResult<Option<Value>> {
+        let history = lobby_attempts::recent_for_match(&self.pool, kind, match_id).await?;
+        let decision = lobby_attempts::auto_decision(&history, turnier_core::now_utc());
+        if decision != AutoDecision::Allowed {
+            tracing::info!(
+                tournament_id,
+                match_id,
+                match_kind = kind.as_str(),
+                decision = ?decision,
+                "Auto-Lobby zurückgestellt"
+            );
+            return Ok(None);
+        }
+        self.create_lobby_locked(kind, tournament_id, match_id, AUTO_SOURCE)
+            .await
+            .map(Some)
     }
 
     async fn create_lobby_locked(
@@ -496,12 +544,15 @@ impl MatchManager {
     }
 
     fn create_timeout_seconds(&self, convar_count: usize) -> f64 {
+        self.scaled_timeout_seconds(self.bridge_settings.create_timeout_seconds, convar_count)
+    }
+
+    fn scaled_timeout_seconds(&self, base_seconds: u64, convar_count: usize) -> f64 {
         let per_convar = self.bridge_settings.create_convar_timeout_seconds;
         let convars = u64::try_from(convar_count).unwrap_or(u64::MAX);
         let stale_seconds =
             u64::try_from(self.bridge_settings.stale_task_milliseconds / 1000).unwrap_or(1);
-        self.bridge_settings
-            .create_timeout_seconds
+        base_seconds
             .saturating_add(per_convar.saturating_mul(convars))
             .min(stale_seconds.max(1)) as f64
     }
@@ -516,6 +567,8 @@ impl MatchManager {
         let task_id = bridge
             .create_task("GC_CREATE_CUSTOM_LOBBY", payload)
             .await?;
+        self.record_attempt(attempt, AttemptOutcome::Pending, Some(task_id), None)
+            .await;
         let polled = match bridge
             .poll_task_result(task_id, self.create_timeout_seconds(convar_count))
             .await
@@ -616,37 +669,49 @@ impl MatchManager {
         let Some(latest) = history.first() else {
             return Ok(None);
         };
-        let (AttemptOutcome::TimedOut, Some(task_id)) = (latest.outcome, latest.task_id) else {
+        let (Some(task_id), true) = (latest.task_id, latest.outcome.awaits_late_result()) else {
             return Ok(None);
         };
+        let orphaned = latest.outcome == AttemptOutcome::Pending;
         let Some(bridge) = self.bridge.as_ref() else {
             return Ok(None);
         };
         let Some(task) = bridge.get_task(task_id).await? else {
             return Ok(None);
         };
-        let value = match task.terminal_outcome(task_id) {
+        let polled = match task.terminal_outcome(task_id) {
             None => {
                 return Err(SteamTaskError::state(
                     "Die vorige Lobby-Erstellung läuft bei Steam noch, bitte kurz warten",
                 ))
             }
-            Some(TaskOutcome::Done(value)) => value,
-            Some(_) => return Ok(None),
+            Some(polled) => polled,
         };
-        let Ok(party_id) = coerce_required_str(value.get("party_id"), "party_id") else {
-            return Ok(None);
-        };
-        let too_old =
-            now - latest.at > chrono::Duration::minutes(lobby_attempts::LATE_LOBBY_MAX_AGE_MINUTES);
-        if too_old || is_rejected(&value) {
-            self.discard_unwanted_lobby(attempt.tournament_id, attempt.match_id, &party_id)
-                .await;
-            self.record_attempt(attempt, AttemptOutcome::Discarded, Some(task_id), None)
-                .await;
-            return Ok(None);
+        if let TaskOutcome::Done(value) = &polled {
+            if let Ok(party_id) = coerce_required_str(value.get("party_id"), "party_id") {
+                let too_old = now - latest.at
+                    > chrono::Duration::minutes(lobby_attempts::LATE_LOBBY_MAX_AGE_MINUTES);
+                if !too_old && !is_rejected(value) {
+                    return Ok(Some((task_id, value.clone())));
+                }
+                self.discard_unwanted_lobby(attempt.tournament_id, attempt.match_id, &party_id)
+                    .await;
+                if !orphaned {
+                    self.record_attempt(attempt, AttemptOutcome::Discarded, Some(task_id), None)
+                        .await;
+                }
+            }
         }
-        Ok(Some((task_id, value)))
+        if orphaned {
+            let failure = late_failure(polled);
+            let outcome = match failure {
+                Some(_) => AttemptOutcome::Failed,
+                None => AttemptOutcome::Discarded,
+            };
+            self.record_attempt(attempt, outcome, Some(task_id), failure.as_deref())
+                .await;
+        }
+        Ok(None)
     }
 
     async fn record_attempt(
@@ -1133,6 +1198,16 @@ impl MatchManager {
 
 fn is_rejected(value: &Value) -> bool {
     value.get("success") == Some(&Value::Bool(false))
+}
+
+fn late_failure(polled: TaskOutcome) -> Option<String> {
+    match task_value("Lobby-Erstellung", polled) {
+        Err(err) => Some(err.to_string()),
+        Ok(value) if coerce_required_str(value.get("party_id"), "party_id").is_err() => {
+            Some("Lobby-Erstellung ohne Party-ID beendet".to_string())
+        }
+        Ok(_) => None,
+    }
 }
 
 fn task_value(action: &str, outcome: TaskOutcome) -> SteamTaskResult<Value> {

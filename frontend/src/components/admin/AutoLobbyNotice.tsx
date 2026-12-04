@@ -10,7 +10,7 @@ interface AutoLobbyNoticeProps {
 function reasonText(notice: Notice): string {
   return notice.reason === 'timeout'
     ? 'Steam hat nicht rechtzeitig geantwortet.'
-    : 'Steam hat die Lobby nicht erstellt.'
+    : 'Die Lobby-Erstellung ist fehlgeschlagen.'
 }
 
 function clockTime(value: string | null): string | null {

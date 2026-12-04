@@ -12,8 +12,6 @@ use sqlx::Row;
 
 use crate::error::{MatchResult, SteamTaskError};
 use crate::kind::MatchKind;
-use crate::lobby::AUTO_SOURCE;
-use crate::lobby_attempts::{self, AutoDecision};
 use crate::MatchManager;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -132,24 +130,12 @@ impl MatchManager {
         match_id: i64,
         trigger: AutoTrigger,
     ) -> MatchResult<AutoStep> {
-        let now = turnier_core::now_utc();
-        let history = lobby_attempts::recent_for_match(&self.pool, kind, match_id).await?;
-        let decision = lobby_attempts::auto_decision(&history, now);
-        if decision != AutoDecision::Allowed {
-            tracing::info!(
-                tournament_id,
-                match_id,
-                match_kind = kind.as_str(),
-                decision = ?decision,
-                "Auto-Lobby zurückgestellt"
-            );
-            return Ok(AutoStep::Deferred);
-        }
         match self
-            .create_lobby_for_match(kind, tournament_id, match_id, AUTO_SOURCE)
+            .auto_create_lobby_for_match(kind, tournament_id, match_id)
             .await
         {
-            Ok(_) => Ok(AutoStep::Created),
+            Ok(Some(_)) => Ok(AutoStep::Created),
+            Ok(None) => Ok(AutoStep::Deferred),
             Err(err) => {
                 tracing::error!(
                     tournament_id,

@@ -18,6 +18,7 @@ pub const LATE_LOBBY_MAX_AGE_MINUTES: i64 = 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptOutcome {
+    Pending,
     Created,
     Adopted,
     Failed,
@@ -28,6 +29,7 @@ pub enum AttemptOutcome {
 impl AttemptOutcome {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Pending => "pending",
             Self::Created => "created",
             Self::Adopted => "adopted",
             Self::Failed => "failed",
@@ -38,6 +40,7 @@ impl AttemptOutcome {
 
     fn parse(value: &str) -> Option<Self> {
         match value {
+            "pending" => Some(Self::Pending),
             "created" => Some(Self::Created),
             "adopted" => Some(Self::Adopted),
             "failed" => Some(Self::Failed),
@@ -53,6 +56,10 @@ impl AttemptOutcome {
 
     fn resets_failures(self) -> bool {
         matches!(self, Self::Created | Self::Adopted)
+    }
+
+    pub(crate) fn awaits_late_result(self) -> bool {
+        matches!(self, Self::Pending | Self::TimedOut)
     }
 }
 

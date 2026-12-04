@@ -23,11 +23,10 @@ function runFeedback(run: AutoLobbyRun): Feedback {
     `${pluralize(run.created, 'Lobby', 'Lobbys')} erstellt`,
     run.failed > 0 ? `${run.failed} fehlgeschlagen` : null,
     run.deferred > 0
-      ? `${run.deferred} nach früheren Fehlschlägen übersprungen, Hinweis steht am Match`
+      ? `${run.deferred} zurückgestellt, weil sie zuletzt fehlschlugen oder gerade erstellt werden`
       : null,
-    run.halted ? 'restliche Matches folgen im nächsten Durchlauf' : null,
   ].filter((part): part is string => part !== null)
-  const kind = run.failed > 0 || run.deferred > 0 || run.halted ? 'error' : 'success'
+  const kind = run.failed > 0 || run.deferred > 0 ? 'error' : 'success'
   return { kind, text: parts.join(', ') }
 }
 
