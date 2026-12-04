@@ -399,6 +399,18 @@ pub struct TournamentDetail {
     pub guest_ids: Vec<String>,
     pub duplicate_name_ids: Vec<String>,
     pub checked_in_ids: Vec<String>,
+    pub auto_lobby_notices: Vec<AutoLobbyNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutoLobbyNotice {
+    pub match_kind: &'static str,
+    pub match_id: i64,
+    pub state: &'static str,
+    pub reason: &'static str,
+    pub failures: usize,
+    pub max_failures: usize,
+    pub next_attempt_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Öffentliche Detail-Sicht (Teams/Anmeldungen anonymisiert).

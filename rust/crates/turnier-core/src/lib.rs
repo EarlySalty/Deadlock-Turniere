@@ -36,7 +36,7 @@ pub use team::{
 };
 pub use time::now_utc;
 pub use tournament::{
-    AdminTournamentSummary, Patch, Tournament, TournamentCreate, TournamentDetail,
+    AdminTournamentSummary, AutoLobbyNotice, Patch, Tournament, TournamentCreate, TournamentDetail,
     TournamentDetailPublic, TournamentSignup, TournamentSignupPublic, TournamentUpdate,
 };
 pub use user::{

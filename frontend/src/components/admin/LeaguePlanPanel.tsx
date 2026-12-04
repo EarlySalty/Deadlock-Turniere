@@ -17,7 +17,7 @@ import {
   slotMinutesOf,
   toLocalInput,
 } from '@/lib/league'
-import type { AdminGroup as Group, Team } from '@/types/tournament'
+import type { AdminGroup as Group, AutoLobbyNotice, Team } from '@/types/tournament'
 import { pluralize } from '@/lib/countLabel'
 
 interface LeaguePlanPanelProps {
@@ -27,6 +27,7 @@ interface LeaguePlanPanelProps {
   autoLobby: boolean
   countsForLeaderboard: boolean
   onRefresh?: () => void
+  autoLobbyNotices?: AutoLobbyNotice[]
 }
 
 interface ScheduleEditorProps {
@@ -222,6 +223,7 @@ export default function LeaguePlanPanel({
   autoLobby,
   countsForLeaderboard,
   onRefresh,
+  autoLobbyNotices,
 }: LeaguePlanPanelProps) {
   const matches = groups.flatMap((group) => group.matches)
   const rounds = leagueRounds(matches)
@@ -254,6 +256,7 @@ export default function LeaguePlanPanel({
         groups={groups}
         teams={teams}
         onRefresh={onRefresh}
+        autoLobbyNotices={autoLobbyNotices}
       />
       <FinishCard
         tournamentId={tournamentId}

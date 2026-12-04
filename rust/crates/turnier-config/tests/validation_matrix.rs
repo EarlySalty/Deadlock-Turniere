@@ -59,6 +59,7 @@ fn every_required_leaf_rejects_omission_and_every_leaf_rejects_wrong_type() {
                 | "limits.session_absolute_lifetime_days"
                 | "limits.guest_logins_per_hour"
                 | "steam.rank_miss_cache_seconds"
+                | "bridge.create_convar_timeout_seconds"
         ) {
             assert!(
                 parse(&missing).is_err(),
@@ -128,6 +129,7 @@ fn pool_cache_limits_and_intervals_reject_out_of_range_values() {
         ("bridge.task_connections", [0, 33]),
         ("bridge.poll_milliseconds", [0, 60001]),
         ("bridge.stale_task_milliseconds", [0, 3600001]),
+        ("bridge.create_convar_timeout_seconds", [0, 121]),
         ("steam.rank_cache_seconds", [0, 604801]),
         ("steam.rank_miss_cache_seconds", [0, 86401]),
         ("steam.subrank_role_cache_seconds", [0, 86401]),

@@ -6,7 +6,12 @@
 mod common;
 
 use common::*;
-use turnier_match::{repo, ApplyBracketParams, GameStats, MatchKind, SteamTaskError};
+use serde_json::{json, Value};
+use turnier_config::Config;
+use turnier_match::lobby_attempts::{self, AttemptOutcome};
+use turnier_match::{
+    repo, ApplyBracketParams, GameStats, MatchKind, MatchManager, SteamBridge, SteamTaskError,
+};
 
 #[tokio::test]
 async fn serie_bo3_entscheidet_nach_zwei_siegen() {
@@ -161,6 +166,427 @@ async fn fetch_result_lehnt_nicht_in_progress_ab() {
 
     let err = mgr.fetch_match_result(tid, mid).await.unwrap_err();
     assert!(matches!(err, SteamTaskError::State(_)));
+}
+
+struct FakeGc(tokio::task::JoinHandle<()>);
+
+impl Drop for FakeGc {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn fake_gc(pool: &turnier_db::Pool, create_status: &'static str, create_result: Value) -> FakeGc {
+    let pool = pool.clone();
+    FakeGc(tokio::spawn(async move {
+        loop {
+            let _ = sqlx::query(
+                "UPDATE steam.steam_tasks SET status = $1, result = $2, error = 'abgelehnt', \
+                 updated_at = now(), finished_at = now() \
+                 WHERE status = 'PENDING' AND type = 'GC_CREATE_CUSTOM_LOBBY'",
+            )
+            .bind(create_status)
+            .bind(&create_result)
+            .execute(&pool)
+            .await;
+            let _ = sqlx::query(
+                "UPDATE steam.steam_tasks SET status = 'DONE', updated_at = now(), finished_at = now() \
+                 WHERE status = 'PENDING' AND type = 'GC_LOBBY_LEAVE'",
+            )
+            .execute(&pool)
+            .await;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }))
+}
+
+fn manager_with_bridge(pool: &turnier_db::Pool) -> MatchManager {
+    MatchManager::new(
+        pool.clone(),
+        None,
+        Some(SteamBridge::from_pool(pool.clone())),
+        &Config::default(),
+    )
+}
+
+async fn task_count(pool: &turnier_db::Pool, task_type: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM steam.steam_tasks WHERE type = $1")
+        .bind(task_type)
+        .fetch_one(pool)
+        .await
+        .expect("task count")
+}
+
+async fn two_ready_matches(pool: &turnier_db::Pool) -> (i64, i64, i64) {
+    let tid = insert_tournament(pool, "T", false, true).await;
+    let team1 = insert_team(pool, tid, "Alpha").await;
+    let team2 = insert_team(pool, tid, "Beta").await;
+    let team3 = insert_team(pool, tid, "Gamma").await;
+    let team4 = insert_team(pool, tid, "Delta").await;
+    let first = insert_bracket_match(pool, tid, 1, 0, Some(team1), Some(team2), "pending").await;
+    let second = insert_bracket_match(pool, tid, 1, 1, Some(team3), Some(team4), "pending").await;
+    (tid, first, second)
+}
+
+#[tokio::test]
+async fn one_shot_auto_lobby_tries_every_match_once_then_backs_off() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, second) = two_ready_matches(&pool).await;
+    let _gc = fake_gc(&pool, "FAILED", Value::Null);
+    let mgr = manager_with_bridge(&pool);
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("first run");
+    assert_eq!((run.failed, run.deferred, run.halted), (2, 0, false));
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("second run");
+    assert_eq!((run.failed, run.deferred, run.halted), (0, 2, false));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 2);
+
+    for match_id in [first, second] {
+        let attempts =
+            turnier_match::lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, match_id)
+                .await
+                .expect("attempts");
+        assert_eq!(attempts.len(), 2);
+        assert_eq!(attempts[0].outcome, AttemptOutcome::Failed);
+        assert_eq!(attempts[1].outcome, AttemptOutcome::Pending);
+        assert!(attempts[0].task_id.is_some());
+        assert_eq!(attempts[0].task_id, attempts[1].task_id);
+    }
+    let notices = turnier_match::lobby_attempts::notices(
+        &turnier_match::lobby_attempts::recent_for_tournament(&pool, tid)
+            .await
+            .expect("tournament attempts"),
+        turnier_match::lobby_attempts::RetryMode::OneShot,
+        turnier_core::now_utc(),
+    );
+    assert_eq!(notices.len(), 2);
+    assert!(notices.iter().all(|notice| notice.state == "failed"));
+}
+
+#[tokio::test]
+async fn periodic_league_run_sends_at_most_one_rejected_request_per_tick() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, _, _) = two_ready_matches(&pool).await;
+    let _gc = fake_gc(&pool, "FAILED", Value::Null);
+    let mgr = manager_with_bridge(&pool);
+
+    let run = mgr
+        .schedule_due_league_lobbies(tid)
+        .await
+        .expect("first tick");
+    assert_eq!((run.failed, run.deferred, run.halted), (1, 0, true));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 1);
+
+    let run = mgr
+        .schedule_due_league_lobbies(tid)
+        .await
+        .expect("second tick");
+    assert_eq!((run.failed, run.deferred, run.halted), (1, 1, true));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 2);
+
+    let run = mgr
+        .schedule_due_league_lobbies(tid)
+        .await
+        .expect("third tick");
+    assert_eq!((run.failed, run.deferred, run.halted), (0, 2, false));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 2);
+}
+
+#[tokio::test]
+async fn rejected_reply_with_party_leaves_the_party_and_counts_as_failure() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    let _gc = fake_gc(
+        &pool,
+        "DONE",
+        json!({ "success": false, "party_id": "4711", "error": "abgelehnt" }),
+    );
+    let mgr = manager_with_bridge(&pool);
+
+    let err = mgr.create_lobby(tid, first).await.unwrap_err();
+    assert!(matches!(err, SteamTaskError::Failed(_)));
+    assert_eq!(task_count(&pool, "GC_LOBBY_LEAVE").await, 1);
+    let attempts =
+        turnier_match::lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+            .await
+            .expect("attempts");
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].outcome, AttemptOutcome::Failed);
+    assert_eq!(attempts[1].outcome, AttemptOutcome::Pending);
+}
+
+#[tokio::test]
+async fn reply_without_lobby_codes_leaves_the_party_and_counts_as_failure() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    let _gc = fake_gc(
+        &pool,
+        "DONE",
+        json!({ "success": true, "party_id": "4711" }),
+    );
+    let mgr = manager_with_bridge(&pool);
+
+    assert!(mgr.create_lobby(tid, first).await.is_err());
+    assert_eq!(task_count(&pool, "GC_LOBBY_LEAVE").await, 1);
+    let attempts =
+        turnier_match::lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+            .await
+            .expect("attempts");
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].outcome, AttemptOutcome::Failed);
+    assert_eq!(attempts[1].outcome, AttemptOutcome::Pending);
+    let stored = repo::get_match(&pool, MatchKind::Bracket, tid, first)
+        .await
+        .expect("match");
+    assert!(stored.steam_party_id.is_none());
+}
+
+#[tokio::test]
+async fn concurrent_create_for_the_same_match_is_refused_before_steam() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    let mgr = manager_with_bridge(&pool);
+    let mut holder = pool.acquire().await.expect("connection");
+    let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+        .bind(format!("turnier-lobby:bracket:{first}"))
+        .fetch_one(&mut *holder)
+        .await
+        .expect("lock");
+    assert!(held);
+
+    let err = mgr.create_lobby(tid, first).await.unwrap_err();
+    assert!(matches!(err, SteamTaskError::State(_)));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 0);
+}
+
+async fn orphaned_create(
+    pool: &turnier_db::Pool,
+    tid: i64,
+    match_id: i64,
+    status: &str,
+    result: Value,
+) -> i64 {
+    let task_id = SteamBridge::from_pool(pool.clone())
+        .create_task(
+            "GC_CREATE_CUSTOM_LOBBY",
+            &json!({ "tournament_id": tid, "match_id": match_id, "match_type": "bracket" }),
+        )
+        .await
+        .expect("task");
+    sqlx::query(
+        "UPDATE steam.steam_tasks SET status = $1, result = $2, error = 'abgelehnt', \
+         updated_at = now(), finished_at = now() WHERE id = $3",
+    )
+    .bind(status)
+    .bind(&result)
+    .bind(task_id)
+    .execute(pool)
+    .await
+    .expect("finish task");
+    lobby_attempts::record(
+        pool,
+        lobby_attempts::AttemptRecord {
+            tournament_id: tid,
+            kind: MatchKind::Bracket,
+            match_id,
+            outcome: AttemptOutcome::Pending,
+            task_id: Some(task_id),
+            error: None,
+            source: "auto",
+        },
+    )
+    .await
+    .expect("pending row");
+    task_id
+}
+
+#[tokio::test]
+async fn a_create_whose_caller_vanished_is_adopted_instead_of_sent_again() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    let task_id = orphaned_create(
+        &pool,
+        tid,
+        first,
+        "DONE",
+        json!({ "success": true, "party_id": "4711", "party_code": "abc-def-ghi" }),
+    )
+    .await;
+    let mgr = manager_with_bridge(&pool);
+
+    mgr.create_lobby(tid, first).await.expect("adopted lobby");
+
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 1);
+    let attempts = lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+        .await
+        .expect("attempts");
+    assert_eq!(attempts[0].outcome, AttemptOutcome::Adopted);
+    assert_eq!(attempts[0].task_id, Some(task_id));
+    let stored = repo::get_match(&pool, MatchKind::Bracket, tid, first)
+        .await
+        .expect("match");
+    assert_eq!(stored.steam_party_id.as_deref(), Some("4711"));
+}
+
+#[tokio::test]
+async fn a_failed_create_whose_caller_vanished_counts_toward_the_backoff() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    orphaned_create(&pool, tid, first, "FAILED", Value::Null).await;
+    let _gc = fake_gc(&pool, "FAILED", Value::Null);
+    let mgr = manager_with_bridge(&pool);
+
+    assert!(mgr.create_lobby(tid, first).await.is_err());
+
+    let attempts = lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+        .await
+        .expect("attempts");
+    assert_eq!(lobby_attempts::consecutive_failures(&attempts), 2);
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 2);
+}
+
+#[tokio::test]
+async fn auto_lobby_waits_after_a_failed_create_whose_caller_vanished() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    orphaned_create(&pool, tid, first, "FAILED", Value::Null).await;
+    let _gc = fake_gc(&pool, "FAILED", Value::Null);
+    let mgr = manager_with_bridge(&pool);
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("run");
+
+    assert_eq!((run.failed, run.deferred), (1, 1));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 2);
+    let attempts = lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+        .await
+        .expect("attempts");
+    assert_eq!(attempts[0].outcome, AttemptOutcome::Failed);
+    assert_eq!(lobby_attempts::consecutive_failures(&attempts), 1);
+}
+
+#[tokio::test]
+async fn auto_lobby_stays_off_when_a_vanished_create_is_the_third_failure() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    for _ in 0..2 {
+        lobby_attempts::record(
+            &pool,
+            lobby_attempts::AttemptRecord {
+                tournament_id: tid,
+                kind: MatchKind::Bracket,
+                match_id: first,
+                outcome: AttemptOutcome::Failed,
+                task_id: None,
+                error: Some("abgelehnt"),
+                source: "auto",
+            },
+        )
+        .await
+        .expect("failure row");
+    }
+    sqlx::query(
+        "UPDATE turnier.audit_log SET created_at = now() - interval '1 hour' \
+         WHERE action = 'lobby_create_attempt'",
+    )
+    .execute(&pool)
+    .await
+    .expect("age failures");
+    orphaned_create(&pool, tid, first, "FAILED", Value::Null).await;
+    let _gc = fake_gc(&pool, "FAILED", Value::Null);
+    let mgr = manager_with_bridge(&pool);
+
+    mgr.schedule_due_league_lobbies(tid).await.expect("tick");
+
+    let attempts = lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+        .await
+        .expect("attempts");
+    assert_eq!(lobby_attempts::consecutive_failures(&attempts), 3);
+    assert_eq!(
+        lobby_attempts::auto_decision(&attempts, turnier_core::now_utc()),
+        lobby_attempts::AutoDecision::Stopped
+    );
+    let first_creates: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM steam.steam_tasks \
+         WHERE type = 'GC_CREATE_CUSTOM_LOBBY' AND (payload->>'match_id')::bigint = $1",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .expect("creates");
+    assert_eq!(first_creates, 1);
+}
+
+#[tokio::test]
+async fn auto_lobby_defers_a_match_whose_create_is_already_running() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    let _gc = fake_gc(&pool, "FAILED", Value::Null);
+    let mgr = manager_with_bridge(&pool);
+    let mut holder = pool.acquire().await.expect("connection");
+    let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+        .bind(format!("turnier-lobby:bracket:{first}"))
+        .fetch_one(&mut *holder)
+        .await
+        .expect("lock");
+    assert!(held);
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("run");
+
+    assert_eq!((run.failed, run.deferred), (1, 1));
+    assert_eq!(task_count(&pool, "GC_CREATE_CUSTOM_LOBBY").await, 1);
+    let first_attempts = lobby_attempts::recent_for_match(&pool, MatchKind::Bracket, first)
+        .await
+        .expect("attempts");
+    assert!(first_attempts.is_empty());
+}
+
+#[tokio::test]
+async fn a_create_completes_on_a_pool_with_a_single_connection() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _) = two_ready_matches(&pool).await;
+    let _gc = fake_gc(
+        &pool,
+        "DONE",
+        json!({ "success": true, "party_id": "4711", "party_code": "abc-def-ghi" }),
+    );
+    let single = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(3))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .expect("single connection pool");
+    let mgr = manager_with_bridge(&single);
+
+    mgr.create_lobby(tid, first).await.expect("lobby");
+
+    let stored = repo::get_match(&pool, MatchKind::Bracket, tid, first)
+        .await
+        .expect("match");
+    assert_eq!(stored.steam_party_id.as_deref(), Some("4711"));
 }
 
 #[tokio::test]

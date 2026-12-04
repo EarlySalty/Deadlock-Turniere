@@ -115,6 +115,8 @@ pub struct BridgeConfig {
     pub invite_timeout_seconds: u64,
     pub result_timeout_seconds: u64,
     pub create_timeout_seconds: u64,
+    #[serde(default = "default_create_convar_timeout_seconds")]
+    pub create_convar_timeout_seconds: u64,
     pub start_timeout_seconds: u64,
     pub control_timeout_seconds: u64,
     pub convars_timeout_seconds: u64,
@@ -132,6 +134,7 @@ impl Default for BridgeConfig {
             invite_timeout_seconds: 30,
             result_timeout_seconds: 45,
             create_timeout_seconds: 45,
+            create_convar_timeout_seconds: default_create_convar_timeout_seconds(),
             start_timeout_seconds: 45,
             control_timeout_seconds: 20,
             convars_timeout_seconds: 30,
@@ -140,6 +143,10 @@ impl Default for BridgeConfig {
             stale_task_milliseconds: 120000,
         }
     }
+}
+
+fn default_create_convar_timeout_seconds() -> u64 {
+    12
 }
 
 impl BridgeConfig {
@@ -166,6 +173,7 @@ impl BridgeConfig {
         }
 
         if !(1..=3600).contains(&self.busy_timeout_seconds)
+            || !(1..=120).contains(&self.create_convar_timeout_seconds)
             || !(10..=60000).contains(&self.poll_milliseconds)
             || !(1000..=3600000).contains(&self.stale_task_milliseconds)
             || self.poll_milliseconds > self.stale_task_milliseconds as u64

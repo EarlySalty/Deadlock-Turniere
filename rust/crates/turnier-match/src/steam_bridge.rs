@@ -318,7 +318,7 @@ pub struct TaskRecord {
 }
 
 impl TaskRecord {
-    fn terminal_outcome(self, task_id: i64) -> Option<TaskOutcome> {
+    pub(crate) fn terminal_outcome(self, task_id: i64) -> Option<TaskOutcome> {
         if self.status.eq_ignore_ascii_case("DONE") {
             Some(TaskOutcome::Done(
                 self.result

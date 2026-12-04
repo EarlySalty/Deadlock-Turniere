@@ -523,6 +523,7 @@ export default function Admin() {
                             autoLobby={liveDetail.auto_lobby_enabled}
                             countsForLeaderboard={!liveDetail.exclude_from_leaderboard}
                             onRefresh={() => void refetchLiveDetail()}
+                            autoLobbyNotices={liveDetail.auto_lobby_notices}
                           />
                         ) : (
                           <GroupMatchList groups={liveDetail.groups} teams={liveDetail.teams} league />
@@ -545,6 +546,7 @@ export default function Admin() {
                           groups={liveDetail.groups}
                           teams={liveDetail.teams}
                           onRefresh={() => void refetchLiveDetail()}
+                          autoLobbyNotices={liveDetail.auto_lobby_notices}
                         />
                       </section>
                     )}
@@ -587,6 +589,7 @@ export default function Admin() {
                           onRefresh={() => void refetchLiveDetail()}
                           allowManualOverride={allowManualOverride}
                           allowResultReset={allowResultReset}
+                          autoLobbyNotices={liveDetail.auto_lobby_notices}
                         />
                         <details className="rounded-xl border border-border bg-card">
                           <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-foreground/85">
