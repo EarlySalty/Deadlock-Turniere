@@ -20,8 +20,7 @@ use crate::extract::{AuthUser, SessionRefresh};
 use crate::state::AppState;
 use crate::{
     account, admin, auth, consent, draft, internal_automatik, internal_lobby, internal_scrims,
-    leaderboard, mcp,
-    observer, operations, public, test_mode,
+    leaderboard, mcp, observer, operations, public, test_mode,
 };
 
 /// Baut den vollständigen axum-Router inkl. State und Middleware.
