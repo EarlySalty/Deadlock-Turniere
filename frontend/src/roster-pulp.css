@@ -59,12 +59,10 @@
 }
 .dl-roster__team-name{
   --font-display: Impact,"Arial Narrow",sans-serif;
-  --tracking-snug: .04em;
   font:900 clamp(20px,2.5vw,29px)/1.1 var(--font-display);
-  letter-spacing:var(--tracking-snug);
+  letter-spacing:0;
   text-transform:uppercase;
   color:var(--roster-cream);
-  text-wrap:balance;
 }
 .dl-roster__team-members {
   background:rgba(9,16,19,.5);
@@ -86,12 +84,4 @@
  .dl-roster__masthead{padding:24px;}
  .dl-roster__masthead h2{font-size:45px;}
  .dl-roster__masthead p{font-size:15px;}
-}
-.ddc-occult-title {
-  --font-display: Georgia,"Times New Roman",serif;
-  --tracking-snug: .045em;
-  font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: var(--tracking-snug);
-  text-transform: uppercase;
 }

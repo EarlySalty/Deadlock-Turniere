@@ -579,7 +579,7 @@ export default function GroupMatchAdminPanel({
   }
 
   return (
-    <div className="grid gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-4">
       {groupsWithMatches.map((group) => (
         <Card key={group.id} className="p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">

@@ -20,7 +20,7 @@ export default function PickAnsage({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.3 }}
-      className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center overflow-hidden"
     >
       <div className="relative">
         <div className="absolute left-1/2 top-1/2">

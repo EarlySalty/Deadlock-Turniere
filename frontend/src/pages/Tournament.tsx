@@ -1129,7 +1129,7 @@ export default function Tournament() {
                    <ScrollText size={20} className="text-primary" />
                    <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">Ergebnisprotokoll</h2>
                 </div>
-                <div className="grid gap-4">
+                <div className="grid min-w-0 grid-cols-1 gap-4">
                   {resultEntries.map((entry) => (
                     <Card key={entry.id} className="hover:border-white/20 transition-all group">
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

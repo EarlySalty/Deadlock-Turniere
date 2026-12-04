@@ -12,7 +12,7 @@ export default function BanStempel({ held }: { held: DraftHero }) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.3 }}
-      className="absolute inset-0 z-30 overflow-hidden bg-[#160404]/85"
+      className="fixed inset-0 z-30 overflow-hidden bg-[#160404]/85"
     >
       <div className="absolute left-[-25%] top-1/2 h-px w-[150%] rotate-[14deg] bg-(--draft-rot)/20" />
       <div className="absolute left-[-25%] top-1/2 h-px w-[150%] -rotate-[10deg] bg-(--draft-rot)/20" />

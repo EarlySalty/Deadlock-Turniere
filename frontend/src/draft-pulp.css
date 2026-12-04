@@ -501,9 +501,8 @@
 }
 .draft-waiting-screen h1 {
   --font-display: Impact, "Arial Narrow", sans-serif;
-  --tracking-snug: .02em;
   font: 900 clamp(34px,5vw,65px)/1.08 var(--font-display);
-  letter-spacing: var(--tracking-snug);
+  letter-spacing: 0;
 }
 .draft-knopf { border-radius: var(--radius-lg); }
 .draft-waiting-screen button:not(.draft-knopf) { border-radius: 0; }
