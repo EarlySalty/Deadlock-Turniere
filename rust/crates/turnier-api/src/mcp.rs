@@ -592,74 +592,13 @@ struct GroupSummary {
     matches: Vec<GroupGame>,
 }
 
-fn pair_key(team_a: i64, team_b: i64) -> (i64, i64) {
-    (team_a.min(team_b), team_a.max(team_b))
-}
-
-fn round_robin_pairs(team_ids: &[i64]) -> Vec<Vec<(i64, i64)>> {
-    let mut working: Vec<Option<i64>> = team_ids.iter().copied().map(Some).collect();
-    if working.len() % 2 == 1 {
-        working.push(None);
-    }
-    let half = working.len() / 2;
-    let mut rounds = Vec::new();
-    for _ in 0..working.len().saturating_sub(1) {
-        let pairs = working[..half]
-            .iter()
-            .zip(working.iter().rev())
-            .filter_map(|(first, second)| Some(((*first)?, (*second)?)))
-            .collect();
-        rounds.push(pairs);
-        if let Some(last) = working.pop() {
-            working.insert(1, last);
-        }
-    }
-    rounds
-}
-
-fn derived_rounds(team_ids: &[i64], games: &[(i64, i64, i64)]) -> HashMap<i64, i64> {
-    let mut by_id = games.to_vec();
-    by_id.sort_by_key(|(id, _, _)| *id);
-    let by_pair: HashMap<(i64, i64), i64> = by_id
-        .iter()
-        .map(|&(id, team1, team2)| (pair_key(team1, team2), id))
-        .collect();
-    let mut rounds = HashMap::new();
-    let mut filled = 0;
-    for (index, pairs) in round_robin_pairs(team_ids).iter().enumerate() {
-        let found: Vec<i64> = pairs
-            .iter()
-            .filter_map(|&(team1, team2)| by_pair.get(&pair_key(team1, team2)).copied())
-            .collect();
-        if !found.is_empty() {
-            filled += 1;
-        }
-        for id in found {
-            rounds.insert(id, index as i64 + 1);
-        }
-    }
-    for (id, _, _) in by_id {
-        rounds.entry(id).or_insert(filled + 1);
-    }
-    rounds
-}
-
 fn group_games(names: &HashMap<i64, String>, group: &PublicGroup) -> Vec<GroupGame> {
-    let mut seeded: Vec<(i64, i64)> = group.teams.iter().map(|t| (t.id, t.team_id)).collect();
-    seeded.sort_unstable();
-    let team_ids: Vec<i64> = seeded.into_iter().map(|(_, team_id)| team_id).collect();
-    let pairs: Vec<(i64, i64, i64)> = group
-        .matches
-        .iter()
-        .map(|m| (m.id, m.team1_id, m.team2_id))
-        .collect();
-    let derived = derived_rounds(&team_ids, &pairs);
-    let mut games: Vec<GroupGame> = group
+    group
         .matches
         .iter()
         .map(|m| GroupGame {
             id: m.id,
-            round: m.round.or_else(|| derived.get(&m.id).copied()),
+            round: m.round,
             status: m.status,
             team1: resolve(names, Some(m.team1_id)),
             team2: resolve(names, Some(m.team2_id)),
@@ -667,25 +606,11 @@ fn group_games(names: &HashMap<i64, String>, group: &PublicGroup) -> Vec<GroupGa
             scheduled_at: m.scheduled_at.clone(),
             played_at: m.played_at.clone(),
         })
-        .collect();
-    games.sort_by_key(|game| (game.round, game.id));
-    games
+        .collect()
 }
 
-fn group_summary(
-    names: &HashMap<i64, String>,
-    mut group: PublicGroup,
-    league: bool,
-) -> GroupSummary {
+fn group_summary(names: &HashMap<i64, String>, group: PublicGroup) -> GroupSummary {
     let matches = group_games(names, &group);
-    if !league {
-        group.teams.sort_by(|a, b| {
-            b.points
-                .cmp(&a.points)
-                .then(b.wins.cmp(&a.wins))
-                .then(a.id.cmp(&b.id))
-        });
-    }
     GroupSummary {
         id: group.id,
         name: group.name,
@@ -707,11 +632,10 @@ fn group_summary(
 
 async fn groups(state: &AppState, tournament_id: i64, teams: &[TeamSummary]) -> WebResult<Value> {
     let names = team_names(teams);
-    let league = turnier_match::league::tournament_is_league(&state.pool, tournament_id).await?;
     let groups: Vec<GroupSummary> = helpers::load_groups_for_tournament(&state.pool, tournament_id)
         .await?
         .into_iter()
-        .map(|group| group_summary(&names, group, league))
+        .map(|group| group_summary(&names, group))
         .collect();
     Ok(json!({ "tournament_id": tournament_id, "groups": groups }))
 }
@@ -859,47 +783,25 @@ mod tests {
     }
 
     #[test]
-    fn group_games_get_the_site_round_robin_rounds() {
+    fn group_summary_keeps_the_loader_order_and_rounds() {
         let names = HashMap::new();
-        let full = group(vec![
-            group_match(9, 20, 30),
-            group_match(7, 10, 20),
-            group_match(8, 10, 99),
-            group_match(5, 30, 10),
-            group_match(6, 30, 20),
-        ]);
-        let summary = group_summary(&names, full, false);
-        assert_eq!(
-            rounds(&summary),
-            [
-                (9, Some(1)),
-                (5, Some(2)),
-                (7, Some(3)),
-                (6, Some(4)),
-                (8, Some(4))
-            ]
+        let mut scheduled = group_match(4, 10, 20);
+        scheduled.round = Some(7);
+        let summary = group_summary(
+            &names,
+            group(vec![
+                group_match(9, 20, 30),
+                scheduled,
+                group_match(5, 30, 10),
+            ]),
         );
+        assert_eq!(rounds(&summary), [(9, None), (4, Some(7)), (5, None)]);
         let order: Vec<(usize, &str)> = summary
             .standings
             .iter()
             .map(|s| (s.rank, s.team.as_str()))
             .collect();
-        assert_eq!(order, [(1, "Team 10"), (2, "Team 30"), (3, "Team 20")]);
-
-        let first_round_missing = group(vec![
-            group_match(8, 10, 99),
-            group_match(7, 10, 20),
-            group_match(5, 30, 10),
-        ]);
-        assert_eq!(
-            rounds(&group_summary(&names, first_round_missing, false)),
-            [(5, Some(2)), (7, Some(3)), (8, Some(3))]
-        );
-
-        let mut scheduled = group_match(4, 10, 20);
-        scheduled.round = Some(7);
-        let kept = group(vec![scheduled]);
-        assert_eq!(rounds(&group_summary(&names, kept, true)), [(4, Some(7))]);
+        assert_eq!(order, [(1, "Team 30"), (2, "Team 10"), (3, "Team 20")]);
     }
 
     #[test]

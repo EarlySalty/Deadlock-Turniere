@@ -147,7 +147,7 @@ async fn get_player_profile(
          FROM turnier."team_members" tm
          JOIN turnier."teams" teams ON tm.team_id = teams.id
          JOIN turnier."tournaments" t ON teams.tournament_id = t.id
-         WHERE tm.discord_id = $1 ORDER BY t.created_at DESC"#,
+         WHERE tm.discord_id = $1 ORDER BY t.created_at DESC, t.id DESC, tm.id"#,
     )
     .bind(discord_id)
     .fetch_all(pool)

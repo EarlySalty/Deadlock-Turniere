@@ -4,6 +4,11 @@
   --draft-rot: #c85e4d;
   --draft-gruen: #70b69c;
   --draft-tinte: #0b0b0b;
+  --draft-papier: #f1e9da;
+  --draft-nacht: #181c24;
+  --draft-schiefer: #253044;
+  --draft-blut: #160404;
+  --draft-blut-tief: #450a0a;
   --glow-gold: color-mix(in srgb, var(--draft-gold) 35%, transparent);
 }
 

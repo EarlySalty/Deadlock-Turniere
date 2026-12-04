@@ -82,6 +82,6 @@ test('Draft-Komponenten nehmen ihre Farben nur aus farben.ts oder den Draft-Vari
   const dateien = [...komponenten, '../src/pages/DraftBoard.tsx', '../src/pages/DraftLobbyNeu.tsx']
   for (const datei of dateien) {
     const code = quelle(datei)
-    assert.ok(!/#(ef4444|c8a86b|7caec2|c85e4d|70b69c)|rgba\((239,\s*68,\s*68|200,\s*94,\s*77)/i.test(code), datei)
+    assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(\s*\d/i.test(code), datei)
   }
 })

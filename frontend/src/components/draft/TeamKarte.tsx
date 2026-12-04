@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { BEREIT_GRUEN, teamFarbe } from './farben'
+import { BEREIT_GRUEN, mitAlpha, NEUTRAL, teamFarbe } from './farben'
 
 export default function TeamKarte({
   team,
@@ -32,7 +32,7 @@ export default function TeamKarte({
         ready ? 'border-(--draft-gruen) pulse-glow-ready' : ''
       }`}
       style={{
-        borderColor: ready ? undefined : claimed ? farbe : 'rgba(255,255,255,0.06)',
+        borderColor: ready ? undefined : claimed ? farbe : mitAlpha(NEUTRAL, 0.06),
         borderStyle: claimed ? 'solid' : 'dashed',
       }}
     >

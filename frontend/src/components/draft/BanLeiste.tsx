@@ -1,5 +1,5 @@
 import type { DraftAktion } from '@/types/draft'
-import { teamFarbe } from './farben'
+import { mitAlpha, NEUTRAL, teamFarbe } from './farben'
 import RotesX from './RotesX'
 
 function BanKasten({
@@ -21,8 +21,8 @@ function BanKasten({
         aktiv ? 'draft-slot-pulse' : ''
       }`}
       style={{
-        backgroundColor: 'rgba(255,255,255,0.02)',
-        borderColor: aktiv ? farbe : 'rgba(255,255,255,0.08)',
+        backgroundColor: mitAlpha(NEUTRAL, 0.02),
+        borderColor: aktiv ? farbe : mitAlpha(NEUTRAL, 0.08),
       }}
     >
       {belegt ? (

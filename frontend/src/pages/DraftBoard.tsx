@@ -15,7 +15,7 @@ import Endkarten from '@/components/draft/Endkarten'
 import LobbyBox from '@/components/draft/LobbyBox'
 import KopierKnopf from '@/components/draft/KopierKnopf'
 import RotesX from '@/components/draft/RotesX'
-import { BLAU, GOLD, teamFarbe } from '@/components/draft/farben'
+import { BLAU, GOLD, NEUTRAL, teamFarbe } from '@/components/draft/farben'
 import {
   DraftApiFehler,
   useClaimCaptain,
@@ -231,7 +231,7 @@ function DraftTisch({
   const amZug = zug !== null && zustand.you.team === zug.team
   const istBanZug = zug?.action === 'ban'
   const aktivesTeam = zug?.team ?? null
-  const farbe = zug ? teamFarbe(zug.team) : '#ffffff'
+  const farbe = zug ? teamFarbe(zug.team) : NEUTRAL
 
   const banne = zustand.actions.filter((a) => a.action_type === 'ban')
   const picks1 = zustand.actions.filter((a) => a.action_type === 'pick' && a.team_slot === 1)
@@ -298,7 +298,7 @@ function DraftTisch({
               role="listitem"
               title={`Schritt ${schritt.index + 1}: Team ${schritt.team} ${schritt.action === 'ban' ? 'bannt' : 'pickt'}`}
               aria-current={aktuell ? 'step' : undefined}
-              className={`min-w-[30px] flex-1 border text-center ${aktuell ? 'border-[#d5b573] bg-[#d5b573]/15 text-[#f1d6a1]' : fertig ? 'border-white/15 bg-white/5 text-white/50' : 'border-white/10 text-white/30'}`}
+              className={`min-w-[30px] flex-1 border text-center ${aktuell ? 'border-(--draft-gold) bg-(--draft-gold)/15 text-(--draft-gold)' : fertig ? 'border-white/15 bg-white/5 text-white/50' : 'border-white/10 text-white/30'}`}
             >
               {schritt.action === 'ban' ? 'B' : 'P'}
               <span className="ml-1 text-[9px]">{schritt.team}</span>
@@ -315,7 +315,7 @@ function DraftTisch({
         <div className="order-1 col-span-2 min-w-0 lg:order-2 lg:col-span-1">
           {ausgewaehlt && zug && !uebergang && (
             <div
-              className="sticky top-20 z-30 mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-(--draft-gold)/50 bg-[#181c24]/95 p-3 shadow-xl backdrop-blur-md"
+              className="sticky top-20 z-30 mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-(--draft-gold)/50 bg-(--draft-nacht)/95 p-3 shadow-xl backdrop-blur-md"
               role="status"
             >
               {heroImageUrl(ausgewaehlt.image_url) && (
@@ -338,7 +338,7 @@ function DraftTisch({
                 type="button"
                 onClick={onBestaetigen}
                 disabled={!amZug || bestaetigtLaeuft}
-                className="rounded border border-(--draft-gold) bg-(--draft-gold) px-4 py-2 text-sm font-bold text-[#17140c] hover:brightness-110 disabled:opacity-50"
+                className="rounded border border-(--draft-gold) bg-(--draft-gold) px-4 py-2 text-sm font-bold text-(--draft-tinte) hover:brightness-110 disabled:opacity-50"
               >
                 {bestaetigtLaeuft ? 'Wird bestätigt …' : istBanZug ? 'Ban bestätigen' : 'Pick bestätigen'}
               </button>

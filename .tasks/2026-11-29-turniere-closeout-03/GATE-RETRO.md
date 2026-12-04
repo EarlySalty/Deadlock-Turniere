@@ -61,3 +61,11 @@ Fable (ask_for_help, medium effort) reviewed the triage and the uncommitted fix 
 - The fix commit must carry an `Ursache:` block. Done.
 
 Checks after these fixes: `npm test` 88/88, `npm run lint` clean, `npm run build` ok, `cargo-slot check -p turnier-api -p turnier-steam` exit 0, rustfmt check on app.rs clean, Moli capture at 390 and 1440 px without horizontal overflow and without new cross-layer overrides.
+
+## Corrections after merging onto main (backlog branch, 2026-12-04)
+
+The merged gate run found three claims above that did not hold at HEAD:
+
+- Tracking: the waiting screen heading and the roster team name set `letter-spacing` inside `@layer components`, which loses to the unlayered `h1, h2, h3, h4` rule in index.css. Both now set `--tracking-snug: 0`, the variable that rule reads. `probe.js` does not see this case; its README says so.
+- Palette: the test forbade only five exact values, so near-copies (#d5b573, #f1d6a1, #181c24, #17140c, #f1e9da, #15120e, #253044, #160404, #450a0a, #be9054, #386d73 and white rgba literals) passed. Every one is now a `--draft-*` variable in draft.css or `NEUTRAL` with `mitAlpha` from farben.ts, and the test rejects any hex or numeric rgb/rgba literal in the draft components, DraftBoard and DraftLobbyNeu.
+- Bench default: `local` is `127.0.0.1:8900`, which on the DDC host is the production backend. The default is read-only and bounded to 8 clients, but it is not a safe default there; run it on a host with a local copy, or pass the target explicitly.

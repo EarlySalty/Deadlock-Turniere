@@ -45,7 +45,7 @@ export default function HeroLeiste({
             {modus === 'ban' ? 'Bannen' : 'Picken'}
           </span>
           <div>
-            <h2 className="wrap-normal uppercase text-[#f1e9da]">
+            <h2 className="wrap-normal uppercase text-(--draft-papier)">
               Heldenauswahl
             </h2>
             <p className="text-xs text-white/55">
@@ -92,7 +92,7 @@ export default function HeroLeiste({
               {portrait ? (
                 <img src={portrait} alt="" loading="lazy" className="h-full w-full object-cover object-top" />
               ) : (
-                <span className="flex h-full items-center justify-center bg-[#253044] font-display text-2xl font-bold text-white/40">
+                <span className="flex h-full items-center justify-center bg-(--draft-schiefer) font-display text-2xl font-bold text-white/40">
                   {held.name.slice(0, 2).toUpperCase()}
                 </span>
               )}
@@ -100,7 +100,7 @@ export default function HeroLeiste({
                 {held.name}
               </span>
               {gewaehlt && (
-                <span className="absolute inset-x-0 top-0 bg-(--draft-gold) px-1 py-1 text-center text-[10px] font-black uppercase text-[#15120e]">
+                <span className="absolute inset-x-0 top-0 bg-(--draft-gold) px-1 py-1 text-center text-[10px] font-black uppercase text-(--draft-tinte)">
                   Ausgewählt
                 </span>
               )}

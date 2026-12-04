@@ -12,7 +12,7 @@ export default function BanStempel({ held }: { held: DraftHero }) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.3 }}
-      className="fixed inset-0 z-30 overflow-hidden bg-[#160404]/85"
+      className="fixed inset-0 z-30 overflow-hidden bg-(--draft-blut)/85"
     >
       <div className="absolute left-[-25%] top-1/2 h-px w-[150%] rotate-[14deg] bg-(--draft-rot)/20" />
       <div className="absolute left-[-25%] top-1/2 h-px w-[150%] -rotate-[10deg] bg-(--draft-rot)/20" />
@@ -81,7 +81,7 @@ export default function BanStempel({ held }: { held: DraftHero }) {
           initial={{ opacity: 0, scale: 0.6, rotate: -10 }}
           animate={{ opacity: 1, scale: 1, rotate: 0 }}
           transition={{ delay: 0.3, type: 'spring', stiffness: 200 }}
-          className="border-4 border-(--draft-rot) bg-[#450a0a]/90 px-8 py-3 backdrop-blur-md drop-shadow-[0_0_60px_color-mix(in_srgb,var(--draft-rot)_90%,transparent)]"
+          className="border-4 border-(--draft-rot) bg-(--draft-blut-tief)/90 px-8 py-3 backdrop-blur-md drop-shadow-[0_0_60px_color-mix(in_srgb,var(--draft-rot)_90%,transparent)]"
         >
           <span className="text-5xl font-black uppercase tracking-[0.3em] text-(--draft-rot)">
             Gebannt

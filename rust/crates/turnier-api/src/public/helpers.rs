@@ -121,7 +121,7 @@ pub async fn resolve_discord_name_in(
     let member_name: Option<(Option<String>,)> = sqlx::query_as(
         r#"SELECT discord_name FROM turnier."team_members"
          WHERE discord_id = $1 AND discord_name IS NOT NULL AND discord_name != ''
-         ORDER BY joined_at DESC LIMIT 1"#,
+         ORDER BY joined_at DESC, id DESC LIMIT 1"#,
     )
     .bind(db::parse_participant_id(discord_id)?)
     .fetch_optional(&mut *conn)
@@ -676,7 +676,7 @@ pub async fn load_groups_for_tournament(
     }
 
     let group_rows: Vec<GroupStammRow> = sqlx::query_as(
-        r#"SELECT * FROM turnier."groups" WHERE tournament_id = $1 ORDER BY seeding_order"#,
+        r#"SELECT * FROM turnier."groups" WHERE tournament_id = $1 ORDER BY seeding_order, id"#,
     )
     .bind(tournament_id)
     .fetch_all(pool)

@@ -70,7 +70,7 @@ export default function ObserverPanel() {
     queryKey: ['observer', 'bot2', 'lease'],
     queryFn: fetchObserverBot2Lease,
     refetchInterval: query =>
-      query.state.data?.reserved ? 3_000 : 15_000,
+      query.state.data?.reserved || query.state.data?.restart_requested ? 3_000 : 15_000,
     refetchIntervalInBackground: false,
     retry: false,
   })

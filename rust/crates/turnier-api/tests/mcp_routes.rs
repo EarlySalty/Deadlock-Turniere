@@ -408,7 +408,7 @@ mod database {
         .fetch_one(pool)
         .await
         .expect("seed group");
-        for (team, wins, losses, points) in [(loser, 0, 1, 0), (winner, 1, 0, 3)] {
+        for (team, wins, losses, points) in [(loser, 1, 1, 3), (winner, 1, 1, 3)] {
             sqlx::query(
                 r#"INSERT INTO turnier."group_teams" (group_id, team_id, wins, losses, points)
                  VALUES ($1, $2, $3, $4, $5)"#,

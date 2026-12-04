@@ -1,4 +1,4 @@
-const {chromium}=require('/home/nathanael/Documents/claude-config/tools/sichtpruefung/node_modules/playwright-core');
+const {chromium}=require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const fs=require('fs');
 const [port,app,out]=process.argv.slice(2);const base='http://127.0.0.1:'+app+'/turnier';
 const probe=fs.readFileSync(__dirname+'/probe.js','utf8');

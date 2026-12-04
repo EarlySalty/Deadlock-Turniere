@@ -38,7 +38,7 @@ pub fn router() -> Router<AppState> {
 async fn list_tournaments(State(state): State<AppState>) -> WebResult<Json<Vec<Tournament>>> {
     let tournaments = helpers::list_tournament_dtos(
         &state.pool,
-        "WHERE status != 'draft' AND is_test = false ORDER BY created_at DESC",
+        "WHERE status != 'draft' AND is_test = false ORDER BY created_at DESC, id DESC",
     )
     .await?;
     Ok(Json(tournaments))

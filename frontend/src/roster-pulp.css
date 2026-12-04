@@ -60,7 +60,7 @@
 .dl-roster__team-name{
   --font-display: Impact,"Arial Narrow",sans-serif;
   font:900 clamp(20px,2.5vw,29px)/1.1 var(--font-display);
-  letter-spacing:0;
+  --tracking-snug:0;
   text-transform:uppercase;
   color:var(--roster-cream);
 }
