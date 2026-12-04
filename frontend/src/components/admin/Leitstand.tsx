@@ -120,7 +120,7 @@ export default function Leitstand({ tournamentId }: LeitstandProps) {
       <Card className="space-y-2 p-4">
         <div className="flex items-center gap-2">
           <AlertTriangle size={16} className="text-red-400" />
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-foreground">Gemeldete Ergebnisse</h2>
+          <h2 className="text-sm font-semibold uppercase text-foreground">Gemeldete Ergebnisse</h2>
         </div>
         <p role="alert" className="text-xs text-red-400">
           Gemeldete Ergebnisse konnten nicht geladen werden{error instanceof Error && error.message ? `: ${error.message}` : '.'}
@@ -137,7 +137,7 @@ export default function Leitstand({ tournamentId }: LeitstandProps) {
         ) : (
           <CheckCircle2 size={16} className="text-green-400" />
         )}
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-foreground">
+        <h2 className="text-sm font-semibold uppercase text-foreground">
           {items.length > 0 ? 'Aktion erforderlich' : 'Gemeldete Ergebnisse'}
         </h2>
         {items.length > 0 && (

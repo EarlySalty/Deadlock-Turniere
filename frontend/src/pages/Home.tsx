@@ -65,7 +65,7 @@ export default function Home() {
             <Swords size={15} />
             Turniere der Deutschen Deadlock Community
           </motion.div>
-          <motion.h1 variants={item} className="mt-4 text-4xl font-bold tracking-tight text-foreground md:mt-6 md:text-7xl font-display">
+          <motion.h1 variants={item} className="mt-4 text-4xl font-bold text-foreground md:mt-6 md:text-7xl font-display">
             Deadlock <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">Turniere</span>
           </motion.h1>
           <motion.p variants={item} className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-muted md:mt-6 md:text-xl">
@@ -76,7 +76,7 @@ export default function Home() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <motion.section variants={item} className="lg:col-span-2 space-y-6">
-          <h2 className="text-2xl font-bold flex items-center gap-3 tracking-widest text-primary/80">
+          <h2 className="text-2xl font-bold flex items-center gap-3 text-primary/80">
             <Trophy size={24} />
             Aktuelle Turniere
           </h2>
@@ -95,7 +95,7 @@ export default function Home() {
         </motion.section>
 
         <motion.section variants={item} className="space-y-6">
-          <h2 className="text-2xl font-bold flex items-center gap-3 tracking-widest text-muted">
+          <h2 className="text-2xl font-bold flex items-center gap-3 text-muted">
             <Archive size={20} />
             Frühere Turniere
           </h2>

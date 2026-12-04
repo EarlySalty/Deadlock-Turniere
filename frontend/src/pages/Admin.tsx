@@ -262,7 +262,7 @@ export default function Admin() {
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-2 border-b border-primary/30 pb-4">
-        <h1 className="font-display text-3xl font-black uppercase tracking-wide text-foreground">Turnier-Verwaltung</h1>
+        <h1 className="font-display text-3xl font-black uppercase text-foreground">Turnier-Verwaltung</h1>
         <p className="text-sm text-muted">
           Live-Turniere steuern, Archiv einsehen oder im Test-Modus trockene Probeläufe
           fahren.
@@ -630,7 +630,7 @@ export default function Admin() {
                 </div>
                 {otherLiveTournaments.length > 0 && (
                   <section className="space-y-2">
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                    <h2 className="text-xs font-semibold uppercase text-muted">
                       Weitere geplante Turniere
                     </h2>
                     {otherLiveTournaments.map((t) => (
@@ -665,7 +665,7 @@ export default function Admin() {
         <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
           <aside className="lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <Card className="space-y-3 p-4">
-              <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted">
+              <h2 className="flex items-center gap-2 text-sm font-semibold uppercase text-muted">
                 <Archive size={14} />
                 Archiv ({archivedTournaments.length})
               </h2>

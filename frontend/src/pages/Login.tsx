@@ -24,7 +24,7 @@ export default function Login() {
             <div className="inline-flex p-4 rounded-lg bg-primary/10 border border-primary/20 mb-6">
               <Swords size={40} className="text-primary shadow-[var(--glow-primary)]" />
             </div>
-            <h1 className="text-3xl font-bold text-foreground font-display tracking-widest uppercase">Anmelden</h1>
+            <h1 className="text-3xl font-bold text-foreground font-display uppercase">Anmelden</h1>
             <p className="text-muted italic mt-2 text-sm">
               Melde dich mit Discord an, um an Turnieren teilzunehmen.
             </p>

@@ -50,7 +50,7 @@ function Landing() {
     <TeamModeNav />
     <header className="mx-auto mb-10 max-w-2xl text-center">
       <span className="comp-eyebrow"><Users size={15} /> TEAM-PLANUNG · 1–6 SPIELER</span>
-      <h1 className="mt-4 font-display text-4xl font-black tracking-tight sm:text-6xl">Eure Helden.<br /><span className="text-primary">Eine passende Comp.</span></h1>
+      <h1 className="mt-4 font-display text-4xl font-black sm:text-6xl">Eure Helden.<br /><span className="text-primary">Eine passende Comp.</span></h1>
       <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-muted">Jeder wählt, was er spielen kann und worauf er Lust hat. Der Comp-Finder verteilt die Helden ohne Doppelbelegung und zeigt eure bestpassenden Aufstellungen.</p>
     </header>
     <div className="mx-auto grid max-w-4xl gap-5 md:grid-cols-2">

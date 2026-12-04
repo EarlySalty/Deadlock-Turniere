@@ -254,7 +254,7 @@ function DraftTisch({
     <div className="draft-arena-screen draft-arena-screen--live relative min-h-[calc(100vh-4rem)] overflow-clip">
       <DraftHintergrund mitte />
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <span className="max-w-full select-none wrap-anywhere text-center font-display text-4xl font-black uppercase tracking-tight text-white/[0.05] md:text-6xl">
+        <span className="max-w-full select-none wrap-anywhere text-center font-display text-4xl font-black uppercase text-white/[0.05] md:text-6xl">
           {zustand.team1.name}
           <span className="mx-3 text-[0.45em] align-middle">vs</span>
           {zustand.team2.name}
@@ -409,7 +409,7 @@ function Endbild({
           Draft abgeschlossen
         </motion.div>
 
-        <h1 className="max-w-full wrap-anywhere text-center font-display text-4xl font-black uppercase tracking-tight md:text-5xl">
+        <h1 className="max-w-full wrap-anywhere text-center font-display text-4xl font-black uppercase md:text-5xl">
           <motion.span
             initial={{ x: -30, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}

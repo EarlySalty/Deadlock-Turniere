@@ -166,7 +166,7 @@ export default function PlayerProfile() {
                     <input
                       value={nameValue}
                       onChange={(e) => setNameValue(e.target.value)}
-                      className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xl font-bold font-display uppercase tracking-tight text-foreground focus:outline-none focus:border-primary/50"
+                      className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xl font-bold font-display uppercase text-foreground focus:outline-none focus:border-primary/50"
                       autoFocus
                     />
                     <Button variant="ghost" size="sm" onClick={() => setEditName(false)}><X size={14} /></Button>
@@ -174,7 +174,7 @@ export default function PlayerProfile() {
                   </div>
                 ) : (
                   <div className="flex items-center justify-center md:justify-start gap-3 group">
-                    <h1 className="text-4xl md:text-5xl font-bold font-display text-foreground tracking-tight uppercase">
+                    <h1 className="text-4xl md:text-5xl font-bold font-display text-foreground uppercase">
                       {(isOwnProfile && myProfile?.display_name) ? myProfile.display_name : profile.discord_name}
                     </h1>
                     {isOwnProfile && (
@@ -252,7 +252,7 @@ export default function PlayerProfile() {
 
       <div className={`grid grid-cols-1 gap-8 ${isOwnProfile ? 'md:grid-cols-2' : ''}`}>
         <div className="space-y-6">
-          <h2 className="text-xl font-bold font-display uppercase tracking-widest text-foreground flex items-center gap-3">
+          <h2 className="text-xl font-bold font-display uppercase text-foreground flex items-center gap-3">
             <ScrollText size={20} className="text-primary" />
             Turnierverlauf
           </h2>
@@ -277,7 +277,7 @@ export default function PlayerProfile() {
 
         {isOwnProfile && (
           <div className="space-y-6">
-            <h2 className="text-xl font-bold font-display uppercase tracking-widest text-foreground flex items-center gap-3">
+            <h2 className="text-xl font-bold font-display uppercase text-foreground flex items-center gap-3">
               <Settings size={20} className="text-primary" />
               Einstellungen
             </h2>

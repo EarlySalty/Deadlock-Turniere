@@ -63,7 +63,7 @@ export default function Hilfe() {
             <BookOpen size={32} className="text-primary" />
           </div>
         </div>
-        <h1 className="text-4xl font-bold tracking-tighter text-foreground font-display">Turnier-<span className="text-primary">Hilfe</span></h1>
+        <h1 className="text-4xl font-bold text-foreground font-display">Turnier-<span className="text-primary">Hilfe</span></h1>
         <p className="text-muted italic max-w-lg mx-auto">
           So laufen unsere Turniere ab.
         </p>
@@ -71,7 +71,7 @@ export default function Hilfe() {
 
       <Card className="p-8 text-center space-y-4">
         <ScrollText size={32} className="mx-auto text-primary" />
-        <h2 className="text-xl font-bold text-foreground uppercase tracking-widest">Regelwerk</h2>
+        <h2 className="text-xl font-bold text-foreground uppercase">Regelwerk</h2>
         <p className="text-sm text-muted max-w-md mx-auto">
           Hier findest du die aktuellen Turnierregeln. Sie werden mit unserem Discord abgeglichen.
         </p>
@@ -88,7 +88,7 @@ export default function Hilfe() {
       <section className="space-y-6">
         <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
           <Trophy size={20} className="text-primary" />
-          <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">Turnier-Phasen</h2>
+          <h2 className="text-xl font-bold text-foreground uppercase">Turnier-Phasen</h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {TOURNAMENT_STEPS.map((step) => (
@@ -106,7 +106,7 @@ export default function Hilfe() {
       <section className="space-y-6">
         <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
           <Trophy size={20} className="text-primary" />
-          <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">Format: Jeder gegen jeden</h2>
+          <h2 className="text-xl font-bold text-foreground uppercase">Format: Jeder gegen jeden</h2>
         </div>
         <Card>
           <ol className="list-decimal space-y-2 pl-5 text-sm text-muted">
@@ -120,7 +120,7 @@ export default function Hilfe() {
       {showAdminActions && <section className="space-y-6">
         <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
           <Settings size={20} className="text-primary" />
-          <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">Admin-Aktionen</h2>
+          <h2 className="text-xl font-bold text-foreground uppercase">Admin-Aktionen</h2>
         </div>
         <Card className="p-0 overflow-x-auto border-white/5">
           <table className="w-full text-sm">
@@ -146,7 +146,7 @@ export default function Hilfe() {
 
       <Card className="p-8 text-center space-y-4">
         <AlertTriangle size={32} className="mx-auto text-primary" />
-        <h2 className="text-xl font-bold text-foreground uppercase tracking-widest">Probleme im Turnier?</h2>
+        <h2 className="text-xl font-bold text-foreground uppercase">Probleme im Turnier?</h2>
         <p className="text-sm text-muted max-w-md mx-auto">
           Schreib den Moderatoren auf unserem Discord-Server.
         </p>

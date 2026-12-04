@@ -54,6 +54,6 @@ export function CollapsibleSection({
 
 export function SubHeading({ children }: { children: ReactNode }) {
   return (
-    <h4 className="text-xs font-semibold uppercase tracking-wider text-muted">{children}</h4>
+    <h4 className="text-xs font-semibold uppercase text-muted">{children}</h4>
   )
 }

@@ -24,12 +24,12 @@ const stages = [
   { concurrency: 4, requests: 56 },
   { concurrency: 8, requests: 96 },
 ]
-const choice = process.argv[2] || 'local'
+const choice = process.argv[2]
 const scope = process.argv[3] || 'core'
 const requestedTournament = process.argv[4]
 if (!['both', 'local', 'public', 'staging'].includes(choice) || !['core', 'site'].includes(scope)
   || (requestedTournament !== undefined && !/^[1-9][0-9]*$/.test(requestedTournament))) {
-  console.error('Usage: node scripts/perf/bench-readonly.mjs [local (default)|public|staging|both] [core (default)|site] [tournament-id]')
+  console.error('Usage: node scripts/perf/bench-readonly.mjs <local|public|staging|both> [core (default)|site] [tournament-id]\nThere is no default target: on the DDC host, local (127.0.0.1:8900) is the production backend.')
   process.exit(2)
 }
 const chosen = choice === 'both' ? ['local', 'public'] : [choice]

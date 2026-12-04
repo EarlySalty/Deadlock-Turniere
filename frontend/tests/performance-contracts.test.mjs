@@ -60,7 +60,8 @@ test('der Lasttest ist streng auf bekannte lesende Endpunkte begrenzt', () => {
   assert.ok(benchmark.includes("'/api/health'"))
   assert.ok(benchmark.includes("'/api/draft/heroes'"))
   assert.ok(benchmark.includes('`/api/tournaments/${tournamentId}`'))
-  assert.ok(benchmark.includes("process.argv[2] || 'local'"))
+  assert.ok(benchmark.includes('const choice = process.argv[2]\n'))
+  assert.ok(!benchmark.includes("process.argv[2] ||"))
   assert.ok(benchmark.includes('const P95_LIMIT_MS = 300'))
 })
 
@@ -109,7 +110,7 @@ test('Server-Timing misst die API global und loggt keine privaten dynamischen UR
   assert.ok(!/uri|request\.path|OriginalUri/.test(timing))
 })
 
-test('Rust-Routen messen langsame Requests und begrenzen parallele Abfragen', () => {
+test('Rust-Routen messen langsame Requests und laden Turnierdetails parallel', () => {
   const app = read('../../rust/crates/turnier-api/src/app.rs')
   const adminRoute = read('../../rust/crates/turnier-api/src/admin/tournaments.rs')
   assert.ok(app.includes('server-timing'))

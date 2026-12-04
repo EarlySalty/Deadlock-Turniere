@@ -52,7 +52,7 @@ export default function PickAnsage({
             initial={{ scale: 1.8, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             transition={{ duration: 0.45, ease: 'easeOut' }}
-            className="mt-3 font-display text-6xl font-black uppercase tracking-tight"
+            className="mt-3 font-display text-6xl font-black uppercase"
             style={{ color: farbe }}
           >
             {held.name}

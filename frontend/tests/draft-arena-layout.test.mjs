@@ -85,3 +85,12 @@ test('Draft-Komponenten nehmen ihre Farben nur aus farben.ts oder den Draft-Vari
     assert.ok(!/#[0-9a-f]{3,8}\b|rgba?\(\s*\d/i.test(code), datei)
   }
 })
+
+test('draft-pulp.css kopiert keinen Wert der Draft-Variablen und färbt Team 2 mit der Teamfarbe', () => {
+  const css = quelle('../src/draft.css')
+  const pulp = quelle('../src/draft-pulp.css')
+  const werte = [...css.matchAll(/--draft-[\w-]+:\s*(#[0-9a-f]{3,8});/gi)].map((treffer) => treffer[1].toLowerCase())
+  assert.ok(werte.length >= 10)
+  for (const wert of werte) assert.ok(!pulp.toLowerCase().includes(wert), wert)
+  assert.match(pulp, /div:last-child \.draft-team-column \{ border-top-color: var\(--draft-blau\); \}/)
+})

@@ -232,7 +232,7 @@ export default function BracketView({ matches: allMatches, teams, format, miniGr
   return (
     <div className="space-y-8">
       <section>
-        <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider mb-3">
+        <h3 className="text-sm font-semibold text-foreground uppercase mb-3">
           Winner-Bracket
         </h3>
         <BracketColumns
@@ -245,7 +245,7 @@ export default function BracketView({ matches: allMatches, teams, format, miniGr
 
       {losers.length > 0 && (
         <section>
-          <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider mb-3">
+          <h3 className="text-sm font-semibold text-foreground uppercase mb-3">
             Loser-Bracket
           </h3>
           <BracketColumns
@@ -259,7 +259,7 @@ export default function BracketView({ matches: allMatches, teams, format, miniGr
 
       {grandFinal.length > 0 && (
         <section>
-          <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider mb-3">
+          <h3 className="text-sm font-semibold text-foreground uppercase mb-3">
             Grand Final
           </h3>
           <BracketColumns

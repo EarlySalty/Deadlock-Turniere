@@ -126,7 +126,8 @@ async fn get_player_profile(
            LEFT JOIN LATERAL (
                 SELECT discord_avatar FROM turnier."sessions"
                 WHERE discord_id = identity.discord_id
-                  AND discord_avatar IS NOT NULL LIMIT 1
+                  AND discord_avatar IS NOT NULL AND discord_avatar != ''
+                ORDER BY created_at DESC LIMIT 1
            ) avatar ON TRUE
            LEFT JOIN turnier."user_profiles" profile
              ON profile.discord_id = identity.discord_id

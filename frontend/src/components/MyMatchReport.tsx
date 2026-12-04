@@ -159,7 +159,7 @@ export default function MyMatchReport({
   return (
     <Card className="space-y-3 p-5">
       <div>
-        <h3 className="text-sm font-bold uppercase tracking-widest text-foreground">
+        <h3 className="text-sm font-bold uppercase text-foreground">
           Deine Matches melden
         </h3>
         <p className="mt-1 text-xs text-muted">

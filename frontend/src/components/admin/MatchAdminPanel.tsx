@@ -686,7 +686,7 @@ export default function MatchAdminPanel({
     <div className="space-y-6">
       {openMatches.length > 0 ? (
         <section className="space-y-4">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-primary">
+          <h3 className="text-sm font-semibold uppercase text-primary">
             Offene Matches ({openMatches.length})
           </h3>
           {openMatches.map(renderOpenMatch)}
@@ -702,7 +702,7 @@ export default function MatchAdminPanel({
 
       {finishedMatches.length > 0 && (
         <section className="space-y-3">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-muted">
+          <h3 className="text-sm font-semibold uppercase text-muted">
             Abgeschlossene Matches ({finishedMatches.length})
           </h3>
           {finishedMatches.map(renderFinishedMatch)}

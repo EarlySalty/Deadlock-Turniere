@@ -36,7 +36,7 @@ export default function DmSubscriptionPanel() {
       <header className="flex items-start gap-3">
         <Bell size={18} className="mt-0.5 text-primary" />
         <div>
-          <h3 className="text-sm font-bold uppercase tracking-wide text-foreground">
+          <h3 className="text-sm font-bold uppercase text-foreground">
             {ACCOUNT_COPY.dmPanelHeading}
           </h3>
           <p className="mt-1 text-xs text-muted">

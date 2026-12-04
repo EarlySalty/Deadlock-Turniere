@@ -410,7 +410,7 @@
 }
 .draft-countdown {
   margin-top: 8px;
-  color: #f1e9da;
+  color: var(--draft-papier);
   font: 900 clamp(44px,5vw,75px)/1 Impact,"Arial Narrow",sans-serif;
   letter-spacing: .02em;
   font-variant-numeric: tabular-nums;
@@ -423,7 +423,7 @@
   border-bottom: 1px solid rgba(208,183,140,.3);
   box-shadow: 3px 4px 0 rgba(0,0,0,.3);
 }
-.draft-arena-layout > div:last-child .draft-team-column { border-top-color: #79aaa9; }
+.draft-arena-layout > div:last-child .draft-team-column { border-top-color: var(--draft-blau); }
 .draft-team-column__name {
   color: var(--slot-farbe, var(--pulp-paper, #e6dcc3));
   border-bottom: 1px solid color-mix(in srgb, var(--slot-farbe, #e6dcc3) 40%, transparent);

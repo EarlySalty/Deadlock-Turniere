@@ -34,7 +34,7 @@ export default function Leaderboard() {
     >
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/5 pb-8">
         <div className="space-y-2">
-          <h1 className="text-4xl font-bold tracking-tighter text-foreground font-display">Die <span className="text-primary">Rangliste</span></h1>
+          <h1 className="text-4xl font-bold text-foreground font-display">Die <span className="text-primary">Rangliste</span></h1>
           <p className="text-muted">Die besten Spieler aus unseren Turnieren. Die Rangliste ist noch in der Testphase.</p>
         </div>
       </div>
@@ -126,7 +126,7 @@ export default function Leaderboard() {
       )}
 
       <Card className="p-6 border-white/5 bg-white/[0.02]">
-        <h3 className="font-display font-bold text-sm tracking-[0.2em] text-foreground mb-4 border-b border-white/5 pb-2">Das Punktesystem</h3>
+        <h3 className="font-display font-bold text-sm text-foreground mb-4 border-b border-white/5 pb-2">Das Punktesystem</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="space-y-1">
             <p className="text-xs uppercase font-bold text-primary tracking-widest">Sieg</p>

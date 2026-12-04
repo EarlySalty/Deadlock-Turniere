@@ -456,7 +456,7 @@ export default function Tournament() {
              </div>
              <p className="text-xs font-semibold text-primary uppercase tracking-[0.12em]">Turnier</p>
           </div>
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold text-foreground font-display tracking-tight">{tournament.name}</h1>
+          <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold text-foreground font-display">{tournament.name}</h1>
           {tournament.description && (
             <TournamentDescription text={tournament.description} />
           )}
@@ -547,7 +547,7 @@ export default function Tournament() {
             <div className="space-y-4">
               <div className="flex items-center gap-2 text-primary">
                 <Mail size={18} />
-                <h3 className="text-xs font-bold uppercase tracking-widest">Einladungen</h3>
+                <h3 className="text-xs font-bold uppercase">Einladungen</h3>
               </div>
               <div className="space-y-3">
                 {myInvitations.map((invite) => (
@@ -650,7 +650,7 @@ export default function Tournament() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               <div className="md:col-span-2 space-y-8">
                 <Card className="p-8 space-y-6">
-                  <h2 className="text-xl font-bold font-display uppercase tracking-widest text-foreground flex items-center gap-3">
+                  <h2 className="text-xl font-bold font-display uppercase text-foreground flex items-center gap-3">
                     <Info size={20} className="text-primary" />
                     Zeitplan
                   </h2>
@@ -685,7 +685,7 @@ export default function Tournament() {
                 {isSignupOpen && (
                    <Card className="p-8 border-primary/10 bg-primary/5 space-y-6">
                      <div className="flex items-center justify-between">
-                        <h2 className="text-xl font-bold font-display uppercase tracking-widest text-foreground">Deine Anmeldung</h2>
+                        <h2 className="text-xl font-bold font-display uppercase text-foreground">Deine Anmeldung</h2>
                         <Button variant="ghost" size="sm" onClick={() => setActiveTab('teams')}>
                           Zu den Teams <Users size={14} />
                         </Button>
@@ -776,7 +776,7 @@ export default function Tournament() {
 
               <div className="space-y-6">
                 <Card className="p-6">
-                  <h3 className="text-xs font-bold uppercase tracking-widest text-muted mb-4 border-b border-white/5 pb-2">Hinweise</h3>
+                  <h3 className="text-xs font-bold uppercase text-muted mb-4 border-b border-white/5 pb-2">Hinweise</h3>
                   <div className="space-y-4">
                     {soloOnly && (
                        <div className="space-y-1">
@@ -814,7 +814,7 @@ export default function Tournament() {
           <div className="max-w-4xl mx-auto space-y-8">
             <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
                <Book size={24} className="text-primary" />
-               <h2 className="text-2xl font-bold tracking-widest text-foreground uppercase font-display">Regelwerk</h2>
+               <h2 className="text-2xl font-bold text-foreground uppercase font-display">Regelwerk</h2>
             </div>
             
             <RulesPanel tournamentRules={tournament.rules} />
@@ -832,7 +832,7 @@ export default function Tournament() {
               {(userTeam || (isSignupOpen && !soloOnly && isLoggedIn && !userHasSoloSignup)) && <div className="space-y-6">
                  {isSignupOpen && !soloOnly && isLoggedIn && !userTeam && !userHasSoloSignup && (
                     <Card className="p-6 space-y-6 border-primary/10">
-                      <h3 className="text-sm font-bold uppercase tracking-widest text-foreground">Team gründen</h3>
+                      <h3 className="text-sm font-bold uppercase text-foreground">Team gründen</h3>
                       <div className="space-y-4">
                         <Button variant="primary" className="w-full" onClick={() => setShowCreateTeam(!showCreateTeam)} disabled={createTeamMutation.isPending}>
                           Team gründen
@@ -872,7 +872,7 @@ export default function Tournament() {
                       </div>
                       <div>
                         <p className="text-[10px] font-bold text-primary uppercase tracking-widest mb-1">Dein Team</p>
-                        <h3 className="wrap-anywhere text-xl font-bold uppercase tracking-tight text-foreground">{userTeam.name}</h3>
+                        <h3 className="wrap-anywhere text-xl font-bold uppercase text-foreground">{userTeam.name}</h3>
                       </div>
 
                       <div className="space-y-3">
@@ -1127,7 +1127,7 @@ export default function Tournament() {
               <div className="space-y-4">
                 <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
                    <ScrollText size={20} className="text-primary" />
-                   <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">Ergebnisprotokoll</h2>
+                   <h2 className="text-xl font-bold text-foreground uppercase">Ergebnisprotokoll</h2>
                 </div>
                 <div className="grid min-w-0 grid-cols-1 gap-4">
                   {resultEntries.map((entry) => (
@@ -1163,7 +1163,7 @@ export default function Tournament() {
             animate={{ scale: 1, opacity: 1 }}
             className="glass-card p-8 max-w-sm w-full mx-4 shadow-2xl border-primary/20"
           >
-            <h3 className="text-xl font-bold text-foreground font-display uppercase tracking-widest mb-4">Team wechseln?</h3>
+            <h3 className="text-xl font-bold text-foreground font-display uppercase mb-4">Team wechseln?</h3>
             <p className="text-sm text-muted italic mb-8 leading-relaxed">
               Du bist bereits im Team <span className="text-primary font-bold">"{userTeam.name}"</span>.
               Willst du es verlassen und <span className="text-foreground font-bold">"{pendingJoinTeam.name}"</span> beitreten?
@@ -1209,7 +1209,7 @@ function TournamentRangliste({ tournament }: { tournament: TournamentDetailPubli
         <section className="space-y-6">
           <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
              <Trophy size={20} className="text-primary" />
-             <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">Abschluss-Platzierungen</h2>
+             <h2 className="text-xl font-bold text-foreground uppercase">Abschluss-Platzierungen</h2>
           </div>
           <Card className="p-0 overflow-hidden border-white/5">
             <table className="w-full text-sm">
@@ -1249,7 +1249,7 @@ function TournamentRangliste({ tournament }: { tournament: TournamentDetailPubli
         <section className="space-y-6">
            <div className="flex items-center gap-3 border-l-2 border-primary pl-4 py-1">
              <BarChart2 size={20} className="text-primary" />
-             <h2 className="text-xl font-bold tracking-widest text-foreground uppercase">{league ? (finished ? 'Endplatzierung' : 'Aktuelle Tabelle') : 'Gruppenwertung'}</h2>
+             <h2 className="text-xl font-bold text-foreground uppercase">{league ? (finished ? 'Endplatzierung' : 'Aktuelle Tabelle') : 'Gruppenwertung'}</h2>
           </div>
           <Card className="p-0 overflow-hidden border-white/5">
             <table className="w-full text-sm">
