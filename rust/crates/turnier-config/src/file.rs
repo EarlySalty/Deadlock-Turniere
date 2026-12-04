@@ -545,6 +545,12 @@ impl Config {
             86400,
             "scrim_substitute_sweep_interval_seconds",
         )?;
+        bounded(
+            self.lobby_card_retry_seconds,
+            60,
+            86400,
+            "lobby_card_retry_seconds: Sekunden müssen zwischen 60 und 86400 liegen",
+        )?;
         if self.routine_tournament_preset_id < 0
             || (self.routine_tournaments_enabled && self.routine_tournament_preset_id == 0)
         {

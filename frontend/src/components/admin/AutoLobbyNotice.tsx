@@ -23,7 +23,7 @@ export default function AutoLobbyNotice({ notices, kind, matchId }: AutoLobbyNot
     >
       <AlertTriangle size={16} className="mt-0.5 shrink-0" />
       <span className="min-w-0 break-words">
-        {reasonText(notice)} Ein Mod kann die Lobby hier oder über den Knopf in Discord erneut erstellen.
+        {reasonText(notice)} Ein Mod kann die Lobby hier erneut erstellen, oder über den Knopf auf der Discord-Lobbykarte, falls eine gepostet wurde.
       </span>
     </div>
   )

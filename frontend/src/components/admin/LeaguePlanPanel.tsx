@@ -239,7 +239,7 @@ export default function LeaguePlanPanel({
       <Card className="p-5 text-sm text-muted">
         {autoLobby
           ? 'Zum Termin der aktuellen Runde postet der Bot je Spiel eine Karte mit dem Knopf „Lobby erstellen“ in Discord. Die Lobby legt ein Mod per Klick an, dort oder unten. Die nächste Runde startet erst, wenn alle Spiele der Runde davor gewertet sind.'
-          : 'Der Discord-Lobby-Knopf ist aus. Lobbys der aktuellen Runde legst du unten per Klick an.'}{' '}
+          : 'Die Discord-Lobbykarte ist aus. Lobbys der aktuellen Runde legst du unten per Klick an.'}{' '}
         Ergebnisse trägst du direkt am Spiel ein und kannst sie jederzeit korrigieren, bis das
         Turnier abgeschlossen ist.
       </Card>

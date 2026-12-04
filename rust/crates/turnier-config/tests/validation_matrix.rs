@@ -60,6 +60,7 @@ fn every_required_leaf_rejects_omission_and_every_leaf_rejects_wrong_type() {
                 | "limits.guest_logins_per_hour"
                 | "steam.rank_miss_cache_seconds"
                 | "bridge.create_convar_timeout_seconds"
+                | "lobby_card_retry_seconds"
         ) {
             assert!(
                 parse(&missing).is_err(),

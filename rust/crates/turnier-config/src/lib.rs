@@ -17,6 +17,12 @@ fn default_discord_rules_channel_id() -> i64 {
     1565499075682369577
 }
 
+pub const DEFAULT_LOBBY_CARD_RETRY_SECONDS: u64 = 900;
+
+fn default_lobby_card_retry_seconds() -> u64 {
+    DEFAULT_LOBBY_CARD_RETRY_SECONDS
+}
+
 /// Vollständige, aufgelöste Laufzeit-Konfiguration.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +73,10 @@ pub struct Config {
     pub scrim_reserve_role_id: Option<i64>,
     pub scrim_announce_channel_id: i64,
     pub scrim_substitute_sweep_interval_seconds: u64,
+    #[serde(default)]
+    pub lobby_cards_since: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default = "default_lobby_card_retry_seconds")]
+    pub lobby_card_retry_seconds: u64,
 
     // --- JWT (im Port effektiv ungenutzt: Sessions sind opake Tokens) ---
     #[serde(skip)]
@@ -263,6 +273,8 @@ impl Default for Config {
             scrim_reserve_role_id: Some(1523803562306703430),
             scrim_announce_channel_id: 1521522998199324853,
             scrim_substitute_sweep_interval_seconds: 600,
+            lobby_cards_since: None,
+            lobby_card_retry_seconds: DEFAULT_LOBBY_CARD_RETRY_SECONDS,
             jwt_secret: "".to_string(),
             avatar_dir: "data/avatars".to_string(),
             steam_bridge_db_path:

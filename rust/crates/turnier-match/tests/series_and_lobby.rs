@@ -229,6 +229,12 @@ async fn two_ready_matches(pool: &turnier_db::Pool) -> (i64, i64, i64) {
 }
 
 async fn fake_broker() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fake_broker_with_status("200 OK").await
+}
+
+async fn fake_broker_with_status(
+    status: &'static str,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -243,7 +249,7 @@ async fn fake_broker() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize
             seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let body = "{\"ok\":true}";
             let reply = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = socket.write_all(reply.as_bytes()).await;
@@ -252,15 +258,15 @@ async fn fake_broker() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize
     (format!("http://{addr}"), posts)
 }
 
-#[tokio::test]
-async fn automatic_triggers_post_one_lobby_card_per_match_and_never_enqueue_steam() {
-    let db = temp_db().await;
-    let pool = db.pool().clone();
-    let (tid, _, _) = two_ready_matches(&pool).await;
-    let (base_url, posts) = fake_broker().await;
+fn card_manager(
+    pool: &turnier_db::Pool,
+    base_url: String,
+    since: Option<chrono::DateTime<chrono::Utc>>,
+) -> MatchManager {
     let config = Config {
         discord_master_broker_base_url: base_url,
         discord_master_broker_token: "t".to_string(),
+        lobby_cards_since: since,
         ..Config::default()
     };
     let notifier = turnier_discord::DiscordNotifier::new(
@@ -268,12 +274,124 @@ async fn automatic_triggers_post_one_lobby_card_per_match_and_never_enqueue_stea
         pool.clone(),
         &config,
     );
-    let mgr = MatchManager::new(
+    MatchManager::new(
         pool.clone(),
         Some(notifier),
         Some(SteamBridge::from_pool(pool.clone())),
         &config,
-    );
+    )
+}
+
+fn hours_ago(hours: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() - chrono::Duration::hours(hours)
+}
+
+async fn audit_rows(pool: &turnier_db::Pool, action: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM turnier.audit_log WHERE action = $1")
+        .bind(action)
+        .fetch_one(pool)
+        .await
+        .expect("audit rows")
+}
+
+#[tokio::test]
+async fn no_lobby_card_without_launch_anchor() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, _, _) = two_ready_matches(&pool).await;
+    let (base_url, posts) = fake_broker().await;
+    let mgr = card_manager(&pool, base_url, None);
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("run");
+    assert!(!run.active);
+    let run = mgr.schedule_due_league_lobbies(tid).await.expect("league");
+    assert!(!run.active);
+    assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn only_matches_ready_at_or_after_the_anchor_get_one_card() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, before, at_anchor) = two_ready_matches(&pool).await;
+    let anchor = hours_ago(1);
+    sqlx::query("UPDATE turnier.bracket_matches SET scheduled_at = $1 WHERE id = $2")
+        .bind(anchor - chrono::Duration::minutes(1))
+        .bind(before)
+        .execute(&pool)
+        .await
+        .expect("pre-anchor schedule");
+    sqlx::query("UPDATE turnier.bracket_matches SET scheduled_at = $1 WHERE id = $2")
+        .bind(anchor)
+        .bind(at_anchor)
+        .execute(&pool)
+        .await
+        .expect("anchor schedule");
+    let (base_url, posts) = fake_broker().await;
+    let mgr = card_manager(&pool, base_url, Some(anchor));
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid)
+        .await
+        .expect("first run");
+    assert_eq!((run.created, run.skipped, run.failed), (1, 1, 0));
+    let run = mgr
+        .schedule_due_league_lobbies(tid)
+        .await
+        .expect("second run");
+    assert_eq!((run.created, run.deferred, run.skipped), (0, 1, 1));
+    assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(audit_rows(&pool, "lobby_ready_card").await, 1);
+}
+
+#[tokio::test]
+async fn failing_card_post_halts_the_run_and_backs_off() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, _, _) = two_ready_matches(&pool).await;
+    let (base_url, posts) = fake_broker_with_status("500 Internal Server Error").await;
+    let mgr = card_manager(&pool, base_url, Some(hours_ago(1)));
+    let attempts = || posts.load(std::sync::atomic::Ordering::SeqCst);
+
+    let run = mgr.schedule_due_league_lobbies(tid).await.expect("run 1");
+    assert!(run.halted);
+    assert_eq!((run.created, run.failed), (0, 1));
+    let after_first = attempts();
+    assert!(after_first >= 1);
+    assert_eq!(audit_rows(&pool, "lobby_ready_card_failed").await, 1);
+
+    let run = mgr.schedule_due_league_lobbies(tid).await.expect("run 2");
+    assert_eq!((run.failed, run.skipped), (1, 1));
+    assert_eq!(audit_rows(&pool, "lobby_ready_card_failed").await, 2);
+    let after_second = attempts();
+
+    let run = mgr.schedule_due_league_lobbies(tid).await.expect("run 3");
+    assert_eq!((run.failed, run.skipped, run.created), (0, 2, 0));
+    assert_eq!(attempts(), after_second);
+
+    sqlx::query(
+        "UPDATE turnier.audit_log SET created_at = now() - interval '901 seconds' \
+         WHERE action = 'lobby_ready_card_failed'",
+    )
+    .execute(&pool)
+    .await
+    .expect("age failures");
+    let run = mgr.schedule_due_league_lobbies(tid).await.expect("run 4");
+    assert!(run.halted);
+    assert_eq!(run.failed, 1);
+    assert!(attempts() > after_second);
+}
+
+#[tokio::test]
+async fn automatic_triggers_post_one_lobby_card_per_match_and_never_enqueue_steam() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, _, _) = two_ready_matches(&pool).await;
+    let (base_url, posts) = fake_broker().await;
+    let mgr = card_manager(&pool, base_url, Some(hours_ago(1)));
 
     let run = mgr
         .schedule_auto_lobbies_for_tournament(tid)

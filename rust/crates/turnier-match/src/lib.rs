@@ -77,6 +77,8 @@ pub struct MatchManager {
     /// `DISCORD_MATCH_CHANNEL_DELETE_DELAY_SECONDS` für das verzögerte Löschen.
     pub(crate) channel_delete_delay_seconds: i64,
     pub(crate) bridge_settings: turnier_config::BridgeConfig,
+    pub(crate) lobby_cards_since: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) lobby_card_retry_seconds: u64,
 }
 
 impl MatchManager {
@@ -95,6 +97,8 @@ impl MatchManager {
             guild_id: config.discord_guild_id.parse().unwrap_or(0),
             channel_delete_delay_seconds: config.discord_match_channel_delete_delay_seconds,
             bridge_settings: config.bridge.clone(),
+            lobby_cards_since: config.lobby_cards_since,
+            lobby_card_retry_seconds: config.lobby_card_retry_seconds,
         }
     }
 

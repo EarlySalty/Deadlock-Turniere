@@ -9,6 +9,7 @@ license.workspace = true
 # Die geschützte Secret-Auflösung bleibt davon getrennt.
 [dependencies]
 tracing.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -14,9 +14,9 @@ type Feedback = { kind: 'success' | 'error'; text: string }
 
 function runFeedback(run: AutoLobbyRun): Feedback {
   if (!run.active) {
-    return { kind: 'error', text: 'Keine Karte gepostet: Der Discord-Lobby-Knopf ist für dieses Turnier aus oder es ist ein Testturnier.' }
+    return { kind: 'error', text: 'Keine Karte gepostet: Die Discord-Lobbykarte ist für dieses Turnier aus, es ist ein Testturnier oder Lobbykarten sind global noch nicht freigeschaltet.' }
   }
-  if (run.created === 0 && run.failed === 0 && run.deferred === 0) {
+  if (run.created === 0 && run.failed === 0 && run.deferred === 0 && run.skipped === 0) {
     return { kind: 'success', text: 'Keine spielbereiten Matches ohne Lobby-Karte gefunden.' }
   }
   const parts = [
@@ -25,6 +25,10 @@ function runFeedback(run: AutoLobbyRun): Feedback {
     run.deferred > 0
       ? `${run.deferred} hatten schon eine Karte`
       : null,
+    run.skipped > 0
+      ? `${run.skipped} übersprungen (vor dem Starttermin der Lobbykarten bereit oder nach einem Fehler in der Wartezeit)`
+      : null,
+    run.halted ? 'weitere Karten folgen im nächsten Durchlauf' : null,
   ].filter((part): part is string => part !== null)
   const kind = run.failed > 0 ? 'error' : 'success'
   return { kind, text: parts.join(', ') }
@@ -53,7 +57,7 @@ export default function AutoLobbyButton({ tournamentId, enabled }: AutoLobbyButt
 
       {!enabled && (
         <span className="text-xs text-amber-300">
-          Der Discord-Lobby-Knopf ist aus. Der Button postet dann keine Karten.
+          Die Discord-Lobbykarte ist aus. Der Button postet dann keine Karten.
         </span>
       )}
 

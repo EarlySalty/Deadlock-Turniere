@@ -33,6 +33,10 @@ scrim_reserve_role_id = 1523803562306703430
 scrim_announce_channel_id = 1521522998199324853
 # Einheit: Sekunden.
 scrim_substitute_sweep_interval_seconds = 600
+# Discord-Lobbykarten nur für Matches, die ab diesem Zeitpunkt (RFC3339, als String) spielbereit wurden. Fehlt der Wert, wird keine Karte gepostet.
+# lobby_cards_since = "2026-12-05T00:00:00Z"
+# Einheit: Sekunden, 60 bis 86400.
+lobby_card_retry_seconds = 900
 avatar_dir = "../backend/data/avatars"
 steam_bridge_db_path = "/home/naniadm/Documents/Deadlock-Bots/data/deadlock.sqlite3"
 backend_host = "127.0.0.1"

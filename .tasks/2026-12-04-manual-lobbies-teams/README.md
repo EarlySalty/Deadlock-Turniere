@@ -42,7 +42,8 @@ Steam-Bot
 - Scrim result appears in `scrim.selected_match_results` after a fetch.
 
 ## Decisions
-- `auto_lobby_enabled` keeps its column and default (true) but now means "post the Discord lobby card". Admin texts renamed ("Lobby-Knopf in Discord posten", "Lobby-Karten in Discord posten"). Turning it off hides the Discord card; the website button stays.
+- `auto_lobby_enabled` keeps its column and default (true) but now means "post the Discord lobby card" (UI label "Discord-Lobbykarte posten"). Turning it off hides the Discord card; the website button stays.
+- Global fail-closed switch: `lobby_cards_since` (RFC3339 string in bot.toml). Missing means no card is ever posted. When set, only matches that became ready at or after it get a card. Ready time: bracket `GREATEST(scheduled_at, source played_at)`, group `scheduled_at`, fallback `tournaments.created_at` (match tables have no other timestamp). A failed post writes an `lobby_ready_card_failed` audit row, halts the run and the match waits `lobby_card_retry_seconds` (default 900, 60 to 86400).
 - Retry backoff (`RetryMode`, `auto_decision`, 5/15 min delays) removed: no automatic retries exist any more. A failed attempt shows a "failed" notice; the next try is a human click with no cooldown. The LobbyLock and the duplicate/late-lobby guards still stop double creation.
 - Discord permission: `RoleSets::is_mod` (admins included), the same rule as the website `ModUser`. Captains are not allowed for tournaments, matching the website.
 - Scrim-Draft: completing a draft no longer sets `angefordert`. A claimed captain clicks "Lobby erstellen" on the draft page (`POST /api/draft/lobbies/{code}/lobby/retry`, now also from `keine` when the draft is completed and both teams claimed and ready). A second click while `angefordert` is a no-op.

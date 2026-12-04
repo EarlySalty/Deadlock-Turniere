@@ -357,3 +357,35 @@ fn observer_agent_is_optional_but_strict_when_configured() {
     ))
     .is_err());
 }
+
+#[test]
+fn lobby_card_settings_are_optional_bounded_and_rfc3339() {
+    let base = parse(VALID).expect("valid");
+    assert!(base.lobby_cards_since.is_none());
+    assert_eq!(base.lobby_card_retry_seconds, 900);
+    let with_anchor = parse(&changed(
+        "lobby_card_retry_seconds = 900",
+        "lobby_card_retry_seconds = 900\nlobby_cards_since = \"2026-12-05T00:00:00Z\"",
+    ))
+    .expect("anchor");
+    assert_eq!(
+        with_anchor.lobby_cards_since.map(|t| t.to_rfc3339()),
+        Some("2026-12-05T00:00:00+00:00".to_string())
+    );
+    for bad in ["\"gestern\"", "\"2026-12-05\"", "1"] {
+        assert!(parse(&changed(
+            "lobby_card_retry_seconds = 900",
+            &format!("lobby_card_retry_seconds = 900\nlobby_cards_since = {bad}")
+        ))
+        .is_err());
+    }
+    for bad in ["0", "59", "86401"] {
+        assert!(parse(&changed(
+            "lobby_card_retry_seconds = 900",
+            &format!("lobby_card_retry_seconds = {bad}")
+        ))
+        .is_err());
+    }
+    let without_retry = parse(&changed("lobby_card_retry_seconds = 900\n", "")).expect("default");
+    assert_eq!(without_retry.lobby_card_retry_seconds, 900);
+}

@@ -2741,6 +2741,7 @@ dependencies = [
 name = "turnier-config"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dl-token-secrets",
  "serde",
  "serde_json",
