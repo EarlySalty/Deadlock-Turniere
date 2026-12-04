@@ -34,7 +34,7 @@ mod loaders;
 mod matches;
 pub(crate) mod phases;
 mod solo_balance;
-mod steam_ops;
+pub(crate) mod steam_ops;
 mod teams;
 mod tournament_row;
 mod tournaments;

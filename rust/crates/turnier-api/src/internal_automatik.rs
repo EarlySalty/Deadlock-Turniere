@@ -104,7 +104,7 @@ struct AnnouncementPlannedBody {
     draft: String,
 }
 
-fn require_internal(headers: &HeaderMap, state: &AppState) -> WebResult<()> {
+pub(crate) fn require_internal(headers: &HeaderMap, state: &AppState) -> WebResult<()> {
     let expected = state.config.discord_oauth_internal_api_token.trim();
     let supplied = headers
         .get(INTERNAL_TOKEN_HEADER)

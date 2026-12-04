@@ -633,6 +633,27 @@ impl DiscordNotifier {
             .await
     }
 
+    pub async fn send_lobby_ready_card(
+        &self,
+        match_kind: &str,
+        tournament_id: i64,
+        match_id: i64,
+        team1_name: &str,
+        team2_name: &str,
+    ) -> BrokerResult<Value> {
+        let payload = lobby_ready_card_payload(
+            self.tournament_lobby_channel_id,
+            match_kind,
+            tournament_id,
+            match_id,
+            team1_name,
+            team2_name,
+        );
+        self.broker
+            .post_internal(path::SEND_RICH_MESSAGE, &payload)
+            .await
+    }
+
     /// Postet das Ergebnis-Embed (Sieger, Dauer, K/D/A) in den Match-Channel.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_match_stats_to_channel(
@@ -903,6 +924,43 @@ fn routine_announcement_payload(tournament_id: i64, channel_id: i64, content: &s
 
 /// Erwähnungen plus Gästezahl (`"<@1> + 2 Gäste"`, `"1 Gast"`); ohne beides
 /// `"keine"`.
+pub const LOBBY_BUTTON_PREFIX: &str = "turnier-lobby:create:";
+
+fn lobby_ready_card_payload(
+    channel_id: i64,
+    match_kind: &str,
+    tournament_id: i64,
+    match_id: i64,
+    team1_name: &str,
+    team2_name: &str,
+) -> Value {
+    let text = format!(
+        "## Match {match_id}: {team1_name} vs {team2_name}\n\
+         Beide Teams stehen fest. Ein Mod erstellt die Steam-Lobby per Knopf hier \
+         oder auf der Turnierseite. Den Lobby-Code bekommt ihr danach im Match-Channel."
+    );
+    json!({
+        "channel_id": channel_id,
+        "content": Value::Null,
+        "embed": {},
+        "components": [{
+            "type": 17,
+            "accent_color": 0xC8A86B,
+            "components": [
+                {"type": 10, "content": text},
+                {"type": 1, "components": [{
+                    "type": 2,
+                    "style": 1,
+                    "label": "Lobby erstellen",
+                    "custom_id": format!("{LOBBY_BUTTON_PREFIX}{match_kind}:{tournament_id}:{match_id}"),
+                }]},
+            ],
+        }],
+        "allowed_user_ids": Vec::<u64>::new(),
+        "idempotency_key": format!("turnier-lobby-card-{match_kind}-{match_id}"),
+    })
+}
+
 fn mentions_or_dash(ids: &[String]) -> String {
     let mentioned = mentions(ids);
     match (mentioned.is_empty(), guest_count_label(ids)) {
@@ -1058,6 +1116,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(p4.display_name(), "D");
+    }
+
+    #[test]
+    fn lobby_card_has_one_create_button_and_stable_key() {
+        let payload = lobby_ready_card_payload(5, "bracket", 17, 42, "Alpha", "Beta");
+        assert_eq!(payload["channel_id"], 5);
+        assert_eq!(payload["idempotency_key"], "turnier-lobby-card-bracket-42");
+        let button = &payload["components"][0]["components"][1]["components"][0];
+        assert_eq!(button["label"], "Lobby erstellen");
+        assert_eq!(button["custom_id"], "turnier-lobby:create:bracket:17:42");
     }
 
     #[test]

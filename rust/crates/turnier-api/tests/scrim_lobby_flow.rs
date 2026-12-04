@@ -291,6 +291,17 @@ async fn lobby_job_bringt_einen_draft_bis_zum_ergebnis() {
 
     let (code, captain_token) = spiel_raum_fertig(db.pool()).await;
     let (status, _, _, _, _) = lobby_felder(db.pool(), &code).await;
+    assert_eq!(status, "keine");
+    process_scrim_lobby_once(&state)
+        .await
+        .expect("Lobby-Job ohne Klick");
+    let (status, party, _, _, _) = lobby_felder(db.pool(), &code).await;
+    assert_eq!(status, "keine");
+    assert!(party.is_none());
+    turnier_draft::retry_lobby_request(db.pool(), &code, &captain_token)
+        .await
+        .expect("Captain erstellt die Lobby per Klick");
+    let (status, _, _, _, _) = lobby_felder(db.pool(), &code).await;
     assert_eq!(status, "angefordert");
 
     process_scrim_lobby_once(&state)
@@ -424,6 +435,9 @@ async fn fehlende_provision_landet_im_fehler_und_retry_setzt_zurueck() {
     .await;
 
     let (code, captain_token) = spiel_raum_fertig(db.pool()).await;
+    turnier_draft::retry_lobby_request(db.pool(), &code, &captain_token)
+        .await
+        .expect("Captain erstellt die Lobby per Klick");
     process_scrim_lobby_once(&state)
         .await
         .expect("Provision-Schritt mit Fehler");
@@ -497,7 +511,13 @@ async fn lobby_post_wird_nur_einmal_gesendet() {
     )
     .await;
 
-    let (code, _) = spiel_raum_fertig(db.pool()).await;
+    let (code, captain_token) = spiel_raum_fertig(db.pool()).await;
+    turnier_draft::retry_lobby_request(db.pool(), &code, &captain_token)
+        .await
+        .expect("Captain erstellt die Lobby per Klick");
+    turnier_draft::retry_lobby_request(db.pool(), &code, &captain_token)
+        .await
+        .expect("Zweiter Klick bleibt ohne zweite Anforderung");
     for _ in 0..3 {
         process_scrim_lobby_once(&state)
             .await

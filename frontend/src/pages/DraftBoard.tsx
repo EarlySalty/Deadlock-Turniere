@@ -449,7 +449,14 @@ function Endbild({
           )}
         </div>
 
-        <LobbyBox lobby={zustand.lobby} onRetry={onRetry} retryLaeuft={retryLaeuft} />
+        <LobbyBox
+          lobby={zustand.lobby}
+          kannAnfordern={
+            zustand.team1.claimed && zustand.team1.ready && zustand.team2.claimed && zustand.team2.ready
+          }
+          onRetry={onRetry}
+          retryLaeuft={retryLaeuft}
+        />
 
         <div className="flex w-full flex-col items-center gap-8 lg:flex-row lg:items-start lg:justify-center">
           <Endkarten team={1} name={zustand.team1.name} picks={picks1} splashQuellen={splashQuellen} />

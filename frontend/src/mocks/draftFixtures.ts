@@ -140,9 +140,6 @@ function starteNaechstenZug(raum: MockRaum, jetzt: number) {
   if (raum.currentActionIndex >= neueSequenz(raum.bansPerTeam).length) {
     raum.phase = 'abgeschlossen'
     raum.deadlineAt = null
-    raum.lobbyStatus = 'angefordert'
-    raum.lobbyRequestedAt = jetzt
-    raum.lobbyError = null
     return
   }
   raum.deadlineAt =
@@ -402,7 +399,8 @@ export function mockRematch(code: string): DraftRaumCode {
 
 export function mockLobbyRetry(code: string, viewer: string | null): void {
   const raum = fortschreiben(code, viewer)
-  if (raum.lobbyStatus !== 'fehler') throw new DraftMockFehler(409, 'Es gibt nichts zu wiederholen')
+  if (raum.lobbyStatus !== 'fehler' && raum.lobbyStatus !== 'keine')
+    throw new DraftMockFehler(409, 'Die Lobby läuft bereits')
   raum.lobbyStatus = 'angefordert'
   raum.lobbyRequestedAt = Date.now()
   raum.lobbyError = null

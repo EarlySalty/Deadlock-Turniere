@@ -177,7 +177,7 @@ export default function TestModePanel() {
         <p className="text-sm text-muted">
           Erstelle Test-User, Test-Turniere und simuliere ganze Runden, ohne echte Discord-
           oder Steam-Lobbies anzulegen. Test-Turniere haben das Flag <code>is_test=1</code>{' '}
-          und sind von Discord-Notifier und Auto-Lobby ausgeschlossen.
+          und sind von Discord-Notifier und Lobby-Karten ausgeschlossen.
         </p>
       </header>
 

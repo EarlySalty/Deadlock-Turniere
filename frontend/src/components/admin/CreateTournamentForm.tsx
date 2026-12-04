@@ -77,7 +77,7 @@ function dateEntries(
 
 function gameRulesSummary(rules: GameRulesState): string {
   const mode = GAME_MODE_OPTIONS.find((option) => option.value === rules.gameMode)?.label ?? rules.gameMode
-  const lobby = rules.autoLobby ? 'Lobbys automatisch' : 'Lobbys per Klick'
+  const lobby = rules.autoLobby ? 'Lobby-Knopf in Discord' : 'Lobby nur auf der Seite'
   return `Aktuell: ${mode} · Preset ${PRESET_LABELS[rules.preset]} · ${lobby}`
 }
 

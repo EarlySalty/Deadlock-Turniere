@@ -93,22 +93,12 @@ impl Scheduler {
 
     async fn open_due_league_lobbies(&self) -> sqlx::Result<()> {
         for tournament_id in running_league_ids_with_auto_lobby(&self.pool).await? {
-            match self
+            if let Err(err) = self
                 .matchmgr
                 .schedule_due_league_lobbies(tournament_id)
                 .await
             {
-                Ok(run) if run.halted => {
-                    tracing::warn!(
-                        tournament_id,
-                        "Lobby-Erstellung gescheitert, weitere Lobbys warten bis zum nächsten Durchlauf"
-                    );
-                    break;
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    tracing::error!(tournament_id, error = %err, "Lobbys der fälligen Runde nicht geöffnet");
-                }
+                tracing::error!(tournament_id, error = %err, "Lobby-Karten der fälligen Runde nicht gepostet");
             }
         }
         Ok(())

@@ -14,19 +14,19 @@ type Feedback = { kind: 'success' | 'error'; text: string }
 
 function runFeedback(run: AutoLobbyRun): Feedback {
   if (!run.active) {
-    return { kind: 'error', text: 'Keine Lobby erstellt: Auto-Lobby ist für dieses Turnier aus oder es ist ein Testturnier.' }
+    return { kind: 'error', text: 'Keine Karte gepostet: Der Discord-Lobby-Knopf ist für dieses Turnier aus oder es ist ein Testturnier.' }
   }
   if (run.created === 0 && run.failed === 0 && run.deferred === 0) {
-    return { kind: 'success', text: 'Keine spielbereiten Matches ohne Lobby gefunden.' }
+    return { kind: 'success', text: 'Keine spielbereiten Matches ohne Lobby-Karte gefunden.' }
   }
   const parts = [
-    `${pluralize(run.created, 'Lobby', 'Lobbys')} erstellt`,
+    `${pluralize(run.created, 'Lobby-Karte', 'Lobby-Karten')} in Discord gepostet`,
     run.failed > 0 ? `${run.failed} fehlgeschlagen` : null,
     run.deferred > 0
-      ? `${run.deferred} zurückgestellt, weil sie zuletzt fehlschlugen oder gerade erstellt werden`
+      ? `${run.deferred} hatten schon eine Karte`
       : null,
   ].filter((part): part is string => part !== null)
-  const kind = run.failed > 0 || run.deferred > 0 ? 'error' : 'success'
+  const kind = run.failed > 0 ? 'error' : 'success'
   return { kind, text: parts.join(', ') }
 }
 
@@ -48,12 +48,12 @@ export default function AutoLobbyButton({ tournamentId, enabled }: AutoLobbyButt
         onClick={handleClick}
       >
         <Sparkles size={14} />
-        {triggerMutation.isPending ? 'Lobbys werden erstellt…' : 'Auto-Lobby jetzt ausführen'}
+        {triggerMutation.isPending ? 'Karten werden gepostet…' : 'Lobby-Karten in Discord posten'}
       </Button>
 
       {!enabled && (
         <span className="text-xs text-amber-300">
-          Auto-Lobby ist deaktiviert. Der Button erstellt dann keine Lobbys.
+          Der Discord-Lobby-Knopf ist aus. Der Button postet dann keine Karten.
         </span>
       )}
 
@@ -72,7 +72,7 @@ export default function AutoLobbyButton({ tournamentId, enabled }: AutoLobbyButt
           <AlertCircle size={12} />
           {triggerMutation.error instanceof Error
             ? triggerMutation.error.message
-            : 'Auto-Lobby fehlgeschlagen'}
+            : 'Posten fehlgeschlagen'}
         </span>
       )}
     </div>

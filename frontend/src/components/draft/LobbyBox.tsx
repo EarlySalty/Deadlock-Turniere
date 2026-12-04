@@ -4,14 +4,35 @@ import KopierKnopf from './KopierKnopf'
 
 export default function LobbyBox({
   lobby,
+  kannAnfordern,
   onRetry,
   retryLaeuft,
 }: {
   lobby: DraftLobbyInfo
+  kannAnfordern: boolean
   onRetry: () => void
   retryLaeuft: boolean
 }) {
-  if (lobby.status === 'keine' || lobby.status === 'angefordert') {
+  if (lobby.status === 'keine') {
+    if (!kannAnfordern) return null
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-xl border border-(--draft-gold)/30 bg-(--draft-gold)/[0.05] px-6 py-4">
+        <span className="text-xs text-white/60">
+          Die Steam-Lobby entsteht erst auf Klick eines Captains.
+        </span>
+        <button
+          type="button"
+          onClick={onRetry}
+          disabled={retryLaeuft}
+          className="rounded-lg border border-(--draft-gold)/40 px-4 py-2 text-[10px] font-bold uppercase tracking-[0.2em] text-white/80 transition-colors hover:text-white disabled:opacity-50"
+        >
+          Lobby erstellen
+        </button>
+      </div>
+    )
+  }
+
+  if (lobby.status === 'angefordert') {
     return (
       <div className="flex items-center justify-center gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-6 py-4">
         <span className="h-5 w-5 animate-spin rounded-full border-2 border-(--draft-gold)/30 border-t-(--draft-gold)" />

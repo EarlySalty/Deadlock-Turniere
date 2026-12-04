@@ -34,7 +34,7 @@ const TOURNAMENT_STEPS = [
 const LEAGUE_STEPS = [
   'Das Orga-Team wählt beim Erstellen das Format „Jeder gegen jeden“ und den Start der ersten Runde.',
   'Beim Abschluss des Check-ins entsteht der Spielplan: jedes Team spielt einmal gegen jedes andere, in Runden zu festen Zeiten. Bei 10 Teams sind das 45 Spiele in 9 Runden. Bei ungerader Teamzahl setzt pro Runde ein Team aus.',
-  'Das Orga-Team kann Start und Minuten pro Runde anpassen und trägt die Sieger ein. Lobbys öffnen zum Termin der aktuellen Runde.',
+  'Das Orga-Team kann Start und Minuten pro Runde anpassen und trägt die Sieger ein. Zum Termin der aktuellen Runde erstellt ein Mod die Lobbys per Klick, auf der Seite oder über den Knopf in Discord.',
   'Ein Sieg gibt +2 Punkte, eine Niederlage -1. Bei Punktgleichheit entscheidet die Zahl der Siege, danach der direkte Vergleich.',
   'Sind alle Spiele gewertet, schließt das Orga-Team das Turnier ab. Die Tabelle ist die Endplatzierung, ein Bracket gibt es nicht.',
 ]
@@ -43,7 +43,7 @@ const ADMIN_ACTIONS = [
   ['Anmeldung starten', 'Wenn das Turnier freigegeben werden soll.', 'Setzt den Status auf Anmeldung.'],
   ['Zur Gruppenphase', 'Wenn die Anmeldung beendet ist.', 'Generiert Gruppen und Spiele.'],
   ['Zum Bracket', 'Wenn die Gruppenphase abgeschlossen ist.', 'Erstellt das K.-o.-Bracket.'],
-  ['Lobby erstellen', 'Sobald ein Bracket-Match bereit ist.', 'Fordert den Steam-Bot an.'],
+  ['Lobby erstellen', 'Sobald beide Teams eines Spiels feststehen.', 'Fordert den Steam-Bot an. Geht auch über den Knopf in Discord.'],
   ['Ergebnis abrufen', 'Wenn ein Match im Spiel gelaufen ist.', 'Lädt Daten vom Steam-Flow.'],
   ['Ergebnis manuell', 'Wenn Auto-Fetch fehlschlägt.', 'Setzt den Sieger manuell.'],
 ]

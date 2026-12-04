@@ -590,19 +590,23 @@ pub async fn rematch_room(pool: &Pool, code: &str, token: &str) -> DraftResult<S
 
 pub async fn retry_lobby_request(pool: &Pool, code: &str, token: &str) -> DraftResult<()> {
     let mut tx = pool.begin().await?;
-    let (lobby_status, team1_token, team2_token): (String, String, String) = sqlx::query_as(
-        "SELECT lobby_status, team1_token, team2_token \
+    let (lobby_status, team1_token, team2_token, captains_ready): (String, String, String, bool) =
+        sqlx::query_as(
+            "SELECT lobby_status, team1_token, team2_token, \
+                (status = 'completed' AND team1_ready AND team2_ready \
+                 AND team1_claimed_at IS NOT NULL AND team2_claimed_at IS NOT NULL) \
          FROM turnier.draft_sessions WHERE code = $1 FOR UPDATE",
-    )
-    .bind(code)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(DraftError::LobbyNotFound)?;
+        )
+        .bind(code)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(DraftError::LobbyNotFound)?;
     if !bearer::matches(token, &team1_token) && !bearer::matches(token, &team2_token) {
         return Err(DraftError::InvalidToken);
     }
     match lobby_status.as_str() {
         "fehler" => {}
+        "keine" if captains_ready => {}
         "angefordert" => {
             tx.commit().await?;
             return Ok(());
@@ -1025,20 +1029,12 @@ async fn advance_lobby_session(
         }
         _ => None,
     };
-    // Auch bestätigte Warteräume beginnen mit lobby_status = 'keine'.
-    // Die beidseitigen Claim-/Ready-Felder unterscheiden sie von reinen
-    // Token-Drafts, die weiterhin keinen Steam-Auftrag auslösen dürfen.
     let result = sqlx::query(
         "UPDATE turnier.draft_sessions \
          SET current_action_index = $1, \
              status = CASE WHEN $2 THEN 'completed' ELSE status END, \
              completed_at = CASE WHEN $2 THEN $3 ELSE completed_at END, \
-             team1_reserve_left = $4, team2_reserve_left = $5, deadline_at = $6, \
-             lobby_status = CASE WHEN $2 AND (lobby_status <> 'keine' \
-                                 OR (team1_ready AND team2_ready \
-                                     AND team1_claimed_at IS NOT NULL \
-                                     AND team2_claimed_at IS NOT NULL)) \
-                            THEN 'angefordert' ELSE lobby_status END \
+             team1_reserve_left = $4, team2_reserve_left = $5, deadline_at = $6 \
          WHERE id = $7 AND current_action_index = $8 AND status = 'in_progress'",
     )
     .bind(next_idx)

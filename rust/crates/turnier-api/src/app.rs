@@ -19,7 +19,8 @@ use crate::error::WebError;
 use crate::extract::{AuthUser, SessionRefresh};
 use crate::state::AppState;
 use crate::{
-    account, admin, auth, consent, draft, internal_automatik, internal_scrims, leaderboard, mcp,
+    account, admin, auth, consent, draft, internal_automatik, internal_lobby, internal_scrims,
+    leaderboard, mcp,
     observer, operations, public, test_mode,
 };
 
@@ -42,6 +43,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(crate::comp::router(&state.config))
         .merge(observer::router())
         .merge(internal_automatik::router())
+        .merge(internal_lobby::router())
         .merge(crate::internal_pug::router())
         .merge(internal_scrims::router())
         .merge(mcp::router())

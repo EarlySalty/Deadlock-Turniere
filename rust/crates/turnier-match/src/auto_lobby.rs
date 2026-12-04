@@ -1,18 +1,21 @@
-//! Auto-Lobby-Planung: erstellt automatisch Lobbys für spielbereite Matches.
+//! Lobby-Karten für spielbereite Matches.
 //!
-//! Einmalige Auslöser (Phasenwechsel, Folge-Match, Mini-Group-Abschluss,
-//! Admin-Knopf) gehen alle Matches durch. Der periodische Liga-Lauf des
-//! Schedulers bricht nach der ersten Steam-Ablehnung ab. Jedes Match hat einen
-//! eigenen Rückzug aus [`crate::lobby_attempts`]: nach einem Fehlschlag wartet
-//! es, nach drei Fehlschlägen in Folge bleibt es aus, bis eine Lobby gelingt.
-//! Gated über `tournaments.auto_lobby_enabled` und `is_test`.
+//! Automatische Auslöser (Phasenwechsel, Folge-Match, Mini-Group-Abschluss,
+//! Liga-Tick, Admin-Knopf) erstellen keine Steam-Lobby mehr. Sie posten pro
+//! Match genau eine Discord-Karte mit dem Knopf "Lobby erstellen"; die Lobby
+//! entsteht erst, wenn ein Mod klickt. Gated über `tournaments.auto_lobby_enabled`
+//! und `is_test`.
 
 use serde::Serialize;
+use serde_json::json;
 use sqlx::Row;
 
-use crate::error::{MatchResult, SteamTaskError};
+use crate::error::MatchResult;
 use crate::kind::MatchKind;
+use crate::repo;
 use crate::MatchManager;
+
+pub const LOBBY_CARD_AUDIT_ACTION: &str = "lobby_ready_card";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct AutoLobbyRun {
@@ -20,71 +23,41 @@ pub struct AutoLobbyRun {
     pub created: usize,
     pub failed: usize,
     pub deferred: usize,
-    pub halted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AutoTrigger {
-    OneShot,
-    Periodic,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AutoStep {
-    Created,
-    Deferred,
+enum CardStep {
+    Posted,
+    AlreadyPosted,
     Failed,
-    Halted,
 }
 
 impl AutoLobbyRun {
-    fn absorb(&mut self, step: AutoStep) {
+    fn absorb(&mut self, step: CardStep) {
         match step {
-            AutoStep::Created => self.created += 1,
-            AutoStep::Deferred => self.deferred += 1,
-            AutoStep::Failed => self.failed += 1,
-            AutoStep::Halted => {
-                self.failed += 1;
-                self.halted = true;
-            }
+            CardStep::Posted => self.created += 1,
+            CardStep::AlreadyPosted => self.deferred += 1,
+            CardStep::Failed => self.failed += 1,
         }
     }
 }
 
-fn halts_batch(err: &SteamTaskError) -> bool {
-    matches!(
-        err,
-        SteamTaskError::Timeout { .. } | SteamTaskError::Failed(_) | SteamTaskError::Bridge(_)
-    )
-}
-
 impl MatchManager {
-    /// Einmaliger Lauf über alle spielbereiten Bracket- und Group-Matches eines
-    /// Turniers. Ein Fehler pro Match wird geloggt und gezählt, der Lauf geht
-    /// weiter.
     pub async fn schedule_auto_lobbies_for_tournament(
         &self,
         tournament_id: i64,
     ) -> MatchResult<AutoLobbyRun> {
-        self.schedule_tournament(tournament_id, AutoTrigger::OneShot)
-            .await
+        self.schedule_tournament(tournament_id).await
     }
 
-    /// Periodischer Lauf des Liga-Schedulers. Stoppt nach der ersten
-    /// Steam-Ablehnung, damit ein Tick höchstens eine abgelehnte Anfrage sendet.
     pub async fn schedule_due_league_lobbies(
         &self,
         tournament_id: i64,
     ) -> MatchResult<AutoLobbyRun> {
-        self.schedule_tournament(tournament_id, AutoTrigger::Periodic)
-            .await
+        self.schedule_tournament(tournament_id).await
     }
 
-    async fn schedule_tournament(
-        &self,
-        tournament_id: i64,
-        trigger: AutoTrigger,
-    ) -> MatchResult<AutoLobbyRun> {
+    async fn schedule_tournament(&self, tournament_id: i64) -> MatchResult<AutoLobbyRun> {
         let mut run = AutoLobbyRun::default();
         if !self.auto_lobby_active(tournament_id).await? {
             return Ok(run);
@@ -112,45 +85,45 @@ impl MatchManager {
             .map(|id| (MatchKind::Bracket, id))
             .chain(group_ids.into_iter().map(|id| (MatchKind::Group, id)));
         for (kind, match_id) in candidates {
-            run.absorb(
-                self.auto_create_lobby(tournament_id, kind, match_id, trigger)
-                    .await?,
-            );
-            if run.halted {
-                break;
-            }
+            run.absorb(self.post_lobby_card(tournament_id, kind, match_id).await?);
         }
         Ok(run)
     }
 
-    async fn auto_create_lobby(
+    async fn post_lobby_card(
         &self,
         tournament_id: i64,
         kind: MatchKind,
         match_id: i64,
-        trigger: AutoTrigger,
-    ) -> MatchResult<AutoStep> {
-        match self
-            .auto_create_lobby_for_match(kind, tournament_id, match_id)
-            .await
-        {
-            Ok(Some(_)) => Ok(AutoStep::Created),
-            Ok(None) => Ok(AutoStep::Deferred),
-            Err(err) => {
-                tracing::error!(
-                    tournament_id,
-                    match_id,
-                    match_kind = kind.as_str(),
-                    error = %err,
-                    "Auto-Lobby fehlgeschlagen"
-                );
-                if trigger == AutoTrigger::Periodic && halts_batch(&err) {
-                    Ok(AutoStep::Halted)
-                } else {
-                    Ok(AutoStep::Failed)
-                }
-            }
+    ) -> MatchResult<CardStep> {
+        let Some(notifier) = self.notifier.as_ref() else {
+            return Ok(CardStep::AlreadyPosted);
+        };
+        if lobby_card_posted(&self.pool, kind, match_id).await? {
+            return Ok(CardStep::AlreadyPosted);
         }
+        let m = repo::get_match(&self.pool, kind, tournament_id, match_id).await?;
+        let sent = notifier
+            .send_lobby_ready_card(
+                kind.as_str(),
+                tournament_id,
+                match_id,
+                &m.team1_label(),
+                &m.team2_label(),
+            )
+            .await;
+        if let Err(err) = sent {
+            tracing::error!(
+                tournament_id,
+                match_id,
+                match_kind = kind.as_str(),
+                error = %err,
+                "Lobby-Karte nicht gepostet"
+            );
+            return Ok(CardStep::Failed);
+        }
+        record_lobby_card(&self.pool, tournament_id, kind, match_id).await?;
+        Ok(CardStep::Posted)
     }
 
     async fn auto_lobby_group_match_ids(&self, tournament_id: i64) -> MatchResult<Vec<i64>> {
@@ -176,8 +149,6 @@ impl MatchManager {
         Ok(ids)
     }
 
-    /// Einmaliger Lauf für die Folge-Matches eines abgeschlossenen
-    /// Bracket-Matches. Gated wie oben.
     pub async fn schedule_auto_lobby_for_next_round(
         &self,
         tournament_id: i64,
@@ -205,19 +176,12 @@ impl MatchManager {
         .collect();
 
         for match_id in next_ids {
-            self.auto_create_lobby(
-                tournament_id,
-                MatchKind::Bracket,
-                match_id,
-                AutoTrigger::OneShot,
-            )
-            .await?;
+            self.post_lobby_card(tournament_id, MatchKind::Bracket, match_id)
+                .await?;
         }
         Ok(())
     }
 
-    /// `true`, wenn das Turnier existiert, kein Test ist und `auto_lobby_enabled`
-    /// gesetzt hat. Entspricht dem gemeinsamen Gate beider Funktionen.
     async fn auto_lobby_active(&self, tournament_id: i64) -> MatchResult<bool> {
         let row = sqlx::query(
             "SELECT auto_lobby_enabled, is_test FROM turnier.tournaments WHERE id = $1",
@@ -232,4 +196,40 @@ impl MatchManager {
         let enabled = row.get::<bool, _>("auto_lobby_enabled");
         Ok(!is_test && enabled)
     }
+}
+
+async fn lobby_card_posted(
+    pool: &turnier_db::Pool,
+    kind: MatchKind,
+    match_id: i64,
+) -> MatchResult<bool> {
+    let posted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM turnier.audit_log WHERE action = $1 AND details @> $2)",
+    )
+    .bind(LOBBY_CARD_AUDIT_ACTION)
+    .bind(json!({"match_kind": kind.as_str(), "match_id": match_id}))
+    .fetch_one(pool)
+    .await?;
+    Ok(posted)
+}
+
+async fn record_lobby_card(
+    pool: &turnier_db::Pool,
+    tournament_id: i64,
+    kind: MatchKind,
+    match_id: i64,
+) -> MatchResult<()> {
+    sqlx::query(
+        "INSERT INTO turnier.audit_log (action, user_id, details, created_at) \
+         VALUES ($1, NULL, $2, now())",
+    )
+    .bind(LOBBY_CARD_AUDIT_ACTION)
+    .bind(json!({
+        "tournament_id": tournament_id,
+        "match_kind": kind.as_str(),
+        "match_id": match_id,
+    }))
+    .execute(pool)
+    .await?;
+    Ok(())
 }

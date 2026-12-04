@@ -22,9 +22,9 @@ interface GameRulesFieldsProps {
 
 const AUTO_LOBBY_HINT = {
   league:
-    'Sobald der Termin einer Runde erreicht ist und die Runde davor gewertet ist, legt der Bot die Lobbys an. Aus: nur per Klick auf „Lobby erstellen“.',
+    'Sobald der Termin einer Runde erreicht ist und die Runde davor gewertet ist, postet der Bot je Spiel eine Karte mit dem Knopf „Lobby erstellen“ in Discord. Die Lobby legt immer ein Mod per Klick an. Aus: nur hier auf der Seite.',
   bracket:
-    'Nach dem Erstellen von Gruppen oder Bracket und nach jedem Ergebnis legt der Bot die nächsten Lobbys an. Aus: nur per Klick auf „Lobby erstellen“.',
+    'Sobald beide Teams eines Spiels feststehen, postet der Bot eine Karte mit dem Knopf „Lobby erstellen“ in Discord. Die Lobby legt immer ein Mod per Klick an. Aus: nur hier auf der Seite.',
 }
 
 export default function GameRulesFields({
@@ -85,7 +85,7 @@ export default function GameRulesFields({
           className="mt-0.5 h-4 w-4 accent-primary"
         />
         <span>
-          <span className="block text-sm font-medium text-foreground">Lobbys automatisch erstellen</span>
+          <span className="block text-sm font-medium text-foreground">Lobby-Knopf in Discord posten</span>
           <span className="block text-xs text-muted">{league ? AUTO_LOBBY_HINT.league : AUTO_LOBBY_HINT.bracket}</span>
         </span>
       </label>

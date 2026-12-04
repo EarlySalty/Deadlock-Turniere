@@ -4,8 +4,8 @@ use chrono::{Duration, Utc};
 use turnier_db::{test_pool, Pool, TestDb};
 use turnier_draft::{
     claim_room as real_claim_room, create_lobby as real_create_lobby, create_room,
-    get_state_by_code, leave_room, rematch_room, room_ready, take_lobby_action, CreateLobbyOptions,
-    CreateRoomOptions, DraftError, QUICK_NO_BAN,
+    get_state_by_code, leave_room, rematch_room, retry_lobby_request, room_ready,
+    take_lobby_action, CreateLobbyOptions, CreateRoomOptions, DraftError, QUICK_NO_BAN,
 };
 
 async fn temp_db() -> TestDb {
@@ -492,6 +492,11 @@ async fn rematch_nach_abschluss_tauscht_die_seiten() {
     spiele_raum_zu_ende(db.pool(), &code).await;
     let (status, _c1, _c2, _r1, _r2, lobby_status, _bans) = spalten(db.pool(), &code).await;
     assert_eq!(status, "completed");
+    assert_eq!(lobby_status, "keine");
+    retry_lobby_request(db.pool(), &code, &slot1_token)
+        .await
+        .expect("Captain fordert die Lobby per Klick an");
+    let (_, _, _, _, _, lobby_status, _) = spalten(db.pool(), &code).await;
     assert_eq!(lobby_status, "angefordert");
 
     let neues_raum = rematch_room(db.pool(), &code, &slot1_token)
