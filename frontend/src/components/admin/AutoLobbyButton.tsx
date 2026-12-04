@@ -21,14 +21,12 @@ function runFeedback(run: AutoLobbyRun): Feedback {
   }
   const parts = [
     `${pluralize(run.created, 'Lobby-Karte', 'Lobby-Karten')} in Discord gepostet`,
-    run.failed > 0 ? `${run.failed} fehlgeschlagen` : null,
-    run.deferred > 0
-      ? `${run.deferred} hatten schon eine Karte`
+    `${run.skipped} übersprungen (vor dem Starttermin der Lobbykarten bereit oder kein Discord-Versand eingerichtet)`,
+    `${run.failed} fehlgeschlagen`,
+    run.deferred > 0 ? `${run.deferred} hatten schon eine Karte` : null,
+    run.failed > 0
+      ? 'Bei Ligaturnieren versucht es der nächste automatische Durchlauf nach der Wartezeit erneut, bei allen anderen Turnieren den Button erneut drücken'
       : null,
-    run.skipped > 0
-      ? `${run.skipped} übersprungen (vor dem Starttermin der Lobbykarten bereit oder nach einem Fehler in der Wartezeit)`
-      : null,
-    run.halted ? 'weitere Karten folgen im nächsten Durchlauf' : null,
   ].filter((part): part is string => part !== null)
   const kind = run.failed > 0 ? 'error' : 'success'
   return { kind, text: parts.join(', ') }

@@ -22,6 +22,23 @@ pub struct AutoLobbyRun {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardTrigger {
+    SchedulerTick,
+    Event,
+    AdminRetry,
+}
+
+impl CardTrigger {
+    fn halts_on_failure(self) -> bool {
+        matches!(self, CardTrigger::SchedulerTick)
+    }
+
+    fn respects_backoff(self) -> bool {
+        !matches!(self, CardTrigger::AdminRetry)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CardStep {
     Posted,
     AlreadyPosted,
@@ -30,14 +47,14 @@ enum CardStep {
 }
 
 impl AutoLobbyRun {
-    fn absorb(&mut self, step: CardStep) {
+    fn absorb(&mut self, step: CardStep, trigger: CardTrigger) {
         match step {
             CardStep::Posted => self.created += 1,
             CardStep::AlreadyPosted => self.deferred += 1,
             CardStep::Skipped => self.skipped += 1,
             CardStep::Failed => {
                 self.failed += 1;
-                self.halted = true;
+                self.halted = trigger.halts_on_failure();
             }
         }
     }
@@ -47,18 +64,24 @@ impl MatchManager {
     pub async fn schedule_auto_lobbies_for_tournament(
         &self,
         tournament_id: i64,
+        trigger: CardTrigger,
     ) -> MatchResult<AutoLobbyRun> {
-        self.schedule_tournament(tournament_id).await
+        self.schedule_tournament(tournament_id, trigger).await
     }
 
     pub async fn schedule_due_league_lobbies(
         &self,
         tournament_id: i64,
     ) -> MatchResult<AutoLobbyRun> {
-        self.schedule_tournament(tournament_id).await
+        self.schedule_tournament(tournament_id, CardTrigger::SchedulerTick)
+            .await
     }
 
-    async fn schedule_tournament(&self, tournament_id: i64) -> MatchResult<AutoLobbyRun> {
+    async fn schedule_tournament(
+        &self,
+        tournament_id: i64,
+        trigger: CardTrigger,
+    ) -> MatchResult<AutoLobbyRun> {
         let mut run = AutoLobbyRun::default();
         if !self.auto_lobby_active(tournament_id).await? {
             return Ok(run);
@@ -86,7 +109,10 @@ impl MatchManager {
             .map(|id| (MatchKind::Bracket, id))
             .chain(group_ids.into_iter().map(|id| (MatchKind::Group, id)));
         for (kind, match_id) in candidates {
-            run.absorb(self.post_lobby_card(tournament_id, kind, match_id).await?);
+            let step = self
+                .post_lobby_card(tournament_id, kind, match_id, trigger)
+                .await?;
+            run.absorb(step, trigger);
             if run.halted {
                 break;
             }
@@ -99,6 +125,7 @@ impl MatchManager {
         tournament_id: i64,
         kind: MatchKind,
         match_id: i64,
+        trigger: CardTrigger,
     ) -> MatchResult<CardStep> {
         let (Some(notifier), Some(since)) = (self.notifier.as_ref(), self.lobby_cards_since) else {
             return Ok(CardStep::Skipped);
@@ -110,7 +137,9 @@ impl MatchManager {
         if !ready_at.is_some_and(|ready| ready >= since.trunc_subsecs(6)) {
             return Ok(CardStep::Skipped);
         }
-        if lobby_card_backing_off(&self.pool, kind, match_id, self.lobby_card_retry_seconds).await?
+        if trigger.respects_backoff()
+            && lobby_card_backing_off(&self.pool, kind, match_id, self.lobby_card_retry_seconds)
+                .await?
         {
             return Ok(CardStep::Skipped);
         }
@@ -203,12 +232,13 @@ impl MatchManager {
         .collect();
 
         for match_id in next_ids {
-            let step = self
-                .post_lobby_card(tournament_id, MatchKind::Bracket, match_id)
-                .await?;
-            if step == CardStep::Failed {
-                break;
-            }
+            self.post_lobby_card(
+                tournament_id,
+                MatchKind::Bracket,
+                match_id,
+                CardTrigger::Event,
+            )
+            .await?;
         }
         Ok(())
     }

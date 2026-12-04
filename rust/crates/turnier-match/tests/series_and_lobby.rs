@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use turnier_config::Config;
 use turnier_match::lobby_attempts::{self, AttemptOutcome};
 use turnier_match::{
-    repo, ApplyBracketParams, GameStats, MatchKind, MatchManager, SteamBridge, SteamTaskError,
+    repo, ApplyBracketParams, CardTrigger, GameStats, MatchKind, MatchManager, SteamBridge,
+    SteamTaskError,
 };
 
 #[tokio::test]
@@ -235,6 +236,13 @@ async fn fake_broker() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize
 async fn fake_broker_with_status(
     status: &'static str,
 ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fake_broker_failing_on(status, "").await
+}
+
+async fn fake_broker_failing_on(
+    status: &'static str,
+    marker: &'static str,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -245,8 +253,14 @@ async fn fake_broker_with_status(
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut buf = vec![0u8; 65536];
-            let _ = socket.read(&mut buf).await;
+            let read = socket.read(&mut buf).await.unwrap_or(0);
             seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let request = String::from_utf8_lossy(&buf[..read]);
+            let status = if request.contains(marker) {
+                status
+            } else {
+                "200 OK"
+            };
             let body = "{\"ok\":true}";
             let reply = format!(
                 "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -303,7 +317,7 @@ async fn no_lobby_card_without_launch_anchor() {
     let mgr = card_manager(&pool, base_url, None);
 
     let run = mgr
-        .schedule_auto_lobbies_for_tournament(tid)
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
         .await
         .expect("run");
     assert!(!run.active);
@@ -334,7 +348,7 @@ async fn only_matches_ready_at_or_after_the_anchor_get_one_card() {
     let mgr = card_manager(&pool, base_url, Some(anchor));
 
     let run = mgr
-        .schedule_auto_lobbies_for_tournament(tid)
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
         .await
         .expect("first run");
     assert_eq!((run.created, run.skipped, run.failed), (1, 1, 0));
@@ -385,6 +399,122 @@ async fn failing_card_post_halts_the_run_and_backs_off() {
     assert!(attempts() > after_second);
 }
 
+async fn card_rows_for(pool: &turnier_db::Pool, action: &str, match_id: i64) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM turnier.audit_log WHERE action = $1 AND details @> $2")
+        .bind(action)
+        .bind(serde_json::json!({"match_id": match_id}))
+        .fetch_one(pool)
+        .await
+        .expect("card rows")
+}
+
+async fn three_ready_matches_first_fails(pool: &turnier_db::Pool) -> (i64, i64, i64, i64) {
+    let (tid, first, second) = two_ready_matches(pool).await;
+    let team5 = insert_team(pool, tid, "Epsilon").await;
+    let team6 = insert_team(pool, tid, "Zeta").await;
+    let third = insert_bracket_match(pool, tid, 1, 2, Some(team5), Some(team6), "pending").await;
+    (tid, first, second, third)
+}
+
+#[tokio::test]
+async fn one_shot_trigger_tries_every_match_after_a_failed_post() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, second, third) = three_ready_matches_first_fails(&pool).await;
+    let (base_url, _) = fake_broker_failing_on("500 Internal Server Error", "Alpha").await;
+    let mgr = card_manager(&pool, base_url, Some(hours_ago(1)));
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
+        .await
+        .expect("event run");
+    assert!(!run.halted);
+    assert_eq!((run.created, run.failed, run.skipped), (2, 1, 0));
+    assert_eq!(
+        card_rows_for(&pool, "lobby_ready_card_failed", first).await,
+        1
+    );
+    assert_eq!(card_rows_for(&pool, "lobby_ready_card", first).await, 0);
+    for ok in [second, third] {
+        assert_eq!(card_rows_for(&pool, "lobby_ready_card", ok).await, 1);
+    }
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
+        .await
+        .expect("event inside window");
+    assert_eq!(
+        (run.created, run.failed, run.skipped, run.deferred),
+        (0, 0, 1, 2)
+    );
+    assert_eq!(
+        card_rows_for(&pool, "lobby_ready_card_failed", first).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn admin_retry_ignores_the_backoff_window() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, first, _, _) = three_ready_matches_first_fails(&pool).await;
+    let (failing_url, _) = fake_broker_failing_on("500 Internal Server Error", "Alpha").await;
+    let failing = card_manager(&pool, failing_url, Some(hours_ago(1)));
+    failing
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
+        .await
+        .expect("event run");
+    assert_eq!(
+        card_rows_for(&pool, "lobby_ready_card_failed", first).await,
+        1
+    );
+
+    let (base_url, posts) = fake_broker().await;
+    let mgr = card_manager(&pool, base_url, Some(hours_ago(1)));
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::AdminRetry)
+        .await
+        .expect("admin retry");
+    assert_eq!(
+        (run.created, run.failed, run.skipped, run.deferred),
+        (1, 0, 0, 2)
+    );
+    assert_eq!(card_rows_for(&pool, "lobby_ready_card", first).await, 1);
+    assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::AdminRetry)
+        .await
+        .expect("admin again");
+    assert_eq!((run.created, run.deferred), (0, 3));
+}
+
+#[tokio::test]
+async fn admin_retry_respects_anchor_and_flag() {
+    let db = temp_db().await;
+    let pool = db.pool().clone();
+    let (tid, _, _) = two_ready_matches(&pool).await;
+    let (base_url, posts) = fake_broker().await;
+    let unanchored = card_manager(&pool, base_url.clone(), None);
+    let run = unanchored
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::AdminRetry)
+        .await
+        .expect("no anchor");
+    assert!(!run.active);
+    sqlx::query("UPDATE turnier.tournaments SET auto_lobby_enabled = false WHERE id = $1")
+        .bind(tid)
+        .execute(&pool)
+        .await
+        .expect("flag off");
+    let mgr = card_manager(&pool, base_url, Some(hours_ago(1)));
+    let run = mgr
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::AdminRetry)
+        .await
+        .expect("flag off run");
+    assert!(!run.active);
+    assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn automatic_triggers_post_one_lobby_card_per_match_and_never_enqueue_steam() {
     let db = temp_db().await;
@@ -394,7 +524,7 @@ async fn automatic_triggers_post_one_lobby_card_per_match_and_never_enqueue_stea
     let mgr = card_manager(&pool, base_url, Some(hours_ago(1)));
 
     let run = mgr
-        .schedule_auto_lobbies_for_tournament(tid)
+        .schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
         .await
         .expect("first run");
     assert_eq!((run.created, run.deferred, run.failed), (2, 0, 0));
@@ -607,7 +737,7 @@ async fn auto_lobby_gated_durch_test_turnier() {
     let mgr = manager_without_services(pool.clone());
 
     // Darf NICHT scheitern, obwohl keine Bridge da ist (Gate greift vorher).
-    mgr.schedule_auto_lobbies_for_tournament(tid)
+    mgr.schedule_auto_lobbies_for_tournament(tid, CardTrigger::Event)
         .await
         .expect("gated no-op");
 }

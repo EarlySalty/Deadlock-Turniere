@@ -279,7 +279,7 @@ impl MatchManager {
         // Auto-Lobby nach Mini-Group-Abschluss (best-effort).
         if mini_group_winner_id.is_some() {
             if let Err(err) = self
-                .schedule_auto_lobbies_for_tournament(tournament_id)
+                .schedule_auto_lobbies_for_tournament(tournament_id, crate::CardTrigger::Event)
                 .await
             {
                 tracing::error!(

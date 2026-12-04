@@ -294,7 +294,7 @@ pub async fn schedule_lobbies_best_effort(
 ) {
     if next_status.is_match_phase() {
         if let Err(err) = matchmgr
-            .schedule_auto_lobbies_for_tournament(tournament_id)
+            .schedule_auto_lobbies_for_tournament(tournament_id, turnier_match::CardTrigger::Event)
             .await
         {
             tracing::error!(

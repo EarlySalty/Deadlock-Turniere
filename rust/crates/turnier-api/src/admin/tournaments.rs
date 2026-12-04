@@ -183,7 +183,7 @@ async fn run_auto_lobby(
     load_tournament_or_404(&state.pool, tournament_id).await?;
     let run = state
         .match_manager
-        .schedule_auto_lobbies_for_tournament(tournament_id)
+        .schedule_auto_lobbies_for_tournament(tournament_id, turnier_match::CardTrigger::AdminRetry)
         .await?;
     Ok(Json(run))
 }
